@@ -4,19 +4,19 @@
 \alias{scrna_feature_plots}
 \title{Plot grouped marker expression on a Seurat embedding}
 \usage{
-scrna_feature_plots(seurat, markers, reduction = "umap")
+scrna_feature_plots(seurat, markers, ...)
 }
 \arguments{
 \item{seurat}{A Seurat object.}
 
 \item{markers}{A named list of marker vectors.}
 
-\item{reduction}{Dimensional reduction passed to \code{Seurat::FeaturePlot()}.}
+\item{...}{Additional arguments passed to \code{Seurat::FeaturePlot()}.}
 }
 \value{
 A combined ggplot/cowplot object.
 }
 \description{
 Create one row of Seurat feature plots for each element of a named marker
-list. Missing genes are removed, and rows are padded to equal widths.
+list. Missing genes are removed, and rows are padded to equal widths
 }

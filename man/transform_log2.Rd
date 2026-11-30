@@ -7,15 +7,17 @@
 transform_log2(x, pseudocount = 1e-06, use_half_minimum = TRUE)
 }
 \arguments{
-\item{x}{Primary vector or object supplied to the utility.}
+\item{x}{Numeric vector to transform.}
 
-\item{pseudocount}{Positive value used to replace or offset zeros before logarithmic operations.}
+\item{pseudocount}{Positive value used when \code{use_half_minimum = FALSE},
+or when no positive value is available.}
 
-\item{use_half_minimum}{Whether non-positive values are replaced by half the smallest positive value.}
+\item{use_half_minimum}{Whether non-positive and missing values are replaced
+by half of the smallest positive value in \code{x}.}
 }
 \value{
 A numeric vector of log2-transformed values.
 }
 \description{
-\code{transform_log2()} replaces non-positive values when requested and applies a log2 transformation.
+\code{transform_log2()} replaces non-positive or missing values and applies a log2 transformation.
 }

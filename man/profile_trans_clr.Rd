@@ -2,7 +2,7 @@
 % Please edit documentation in R/profile-process.R
 \name{profile_trans_clr}
 \alias{profile_trans_clr}
-\title{Profile Trans Clr utility}
+\title{CLR transformation of a feature profile}
 \usage{
 profile_trans_clr(
   profile,
@@ -14,9 +14,11 @@ profile_trans_clr(
 \arguments{
 \item{profile}{A feature-by-sample numeric matrix-like object.}
 
-\item{pseudocount}{Positive value used to replace or offset zeros before logarithmic operations.}
+\item{pseudocount}{Positive value used when \code{use_half_minimum = FALSE},
+or when no positive value is available.}
 
-\item{use_half_minimum}{Whether non-positive values are replaced by half the smallest positive value.}
+\item{use_half_minimum}{Whether non-positive and missing values are replaced
+by half of the smallest positive value within each sample.}
 
 \item{digits}{Optional number of decimal digits retained.}
 }
@@ -24,5 +26,6 @@ profile_trans_clr(
 A feature-by-sample data frame after sample-wise CLR transformation.
 }
 \description{
-Profile Trans Clr utility
+Applies a centered log-ratio (CLR) transformation sample-wise to a
+feature-by-sample profile. Each sample is treated as one composition.
 }

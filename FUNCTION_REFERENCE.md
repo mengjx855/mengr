@@ -185,6 +185,7 @@
 | 函数 | 功能描述 |
 | --- | --- |
 | `plot_heatmap()` | 绘制 ComplexHeatmap 热图，并按 `name` 对齐行列注释。 |
+| `plot_boxplot()` | 绘制分组箱线图，可叠加观测点、整体检验和指定组间的未校正两两检验。 |
 | `plot_volcano()` | 根据 effect、P 值和富集方向绘制 volcano plot。 |
 | `plot_pie()` | 从指定名称列和值列绘制饼图或环形图。 |
 | `plot_circlepack()` | 按类别数值绘制圆形打包组成图，并保留整理后的作图数据。 |
@@ -240,6 +241,8 @@
 | `scrna_marker_match()` | 将输入 marker 与本地细胞类型基因集匹配并计算双向覆盖率。 |
 | `scrna_feature_plots()` | 对命名 marker 列表批量绘制 Seurat FeaturePlot 并按行组合。 |
 | `scrna_violin_plots()` | 从 Seurat 提取 marker 表达并绘制纵向分面 violin plots。 |
+| `scrna_module_score()` | 按命名 marker 列表计算 Seurat module score，并写入返回对象的 metadata。 |
+| `scrna_module_violin_plots()` | 按细胞身份绘制 `_score` metadata 列的小提琴图。 |
 | `scrna_summarise_genes()` | 按 metadata 分组汇总基因阳性率、count 和标准化表达量。 |
 | `scrna_expression_dotplot()` | 将基因表达汇总表绘制为大小代表阳性率、颜色代表表达量的 dotplot。 |
 | `cellchat_run()` | 从 Seurat RNA assay 完成 CellChat 通讯概率、通路网络和中心性分析。 |

@@ -162,4 +162,47 @@ with(test_env, {
   stopifnot(inherits(radar_plot, "ggplot"))
 })
 
+with(test_env, {
+  ## Preserve dimensions and identifiers for single-row and single-column profiles.
+  profile_mat <- matrix(
+    c(1, 2, 4, 8), nrow = 2,
+    dimnames = list(c("feature_a", "feature_b"), c("sample_b", "sample_a"))
+  )
+  for (input_mat in list(profile_mat, profile_mat[1, , drop = FALSE],
+                         profile_mat[, 1, drop = FALSE])) {
+    for (transform_fun in list(profile_trans_log2, profile_trans_log10,
+                               profile_trans_clr, profile_trans_sqrt)) {
+      result_df <- transform_fun(input_mat)
+      stopifnot(identical(dimnames(result_df), dimnames(input_mat)))
+    }
+    stopifnot(isTRUE(all.equal(as.matrix(profile_trans_log2(input_mat)), log2(input_mat))))
+    clr_mat <- as.matrix(profile_trans_clr(input_mat))
+    stopifnot(max(abs(colSums(clr_mat))) < 1e-12)
+  }
+
+  ## Module scores must use supplied markers and named identities must align by cell.
+  set.seed(29)
+  count_mat <- matrix(
+    stats::rpois(5000 * 24, lambda = 5), nrow = 5000,
+    dimnames = list(paste0("gene", seq_len(5000)), paste0("cell", seq_len(24)))
+  )
+  module_obj <- SeuratObject::CreateSeuratObject(count_mat)
+  module_obj <- Seurat::NormalizeData(module_obj, verbose = FALSE)
+  marker_list <- list(example = paste0("gene", seq_len(5)))
+  expected_obj <- Seurat::AddModuleScore(
+    module_obj, features = marker_list, name = "expected", search = FALSE
+  )
+  module_obj <- scrna_module_score(module_obj, marker_list)
+  stopifnot(isTRUE(all.equal(module_obj$example_score, expected_obj$expected1)))
+  module_obj <- scrna_module_score(module_obj, marker_list)
+  stopifnot(sum(names(module_obj[[]]) == "example_score") == 1)
+  identity_vec <- stats::setNames(rep(c("A", "B"), each = 12), colnames(module_obj))
+  module_plot <- scrna_module_violin_plots(module_obj, rev(identity_vec))
+  stopifnot(identical(as.character(module_plot$data$active.ident), unname(identity_vec)))
+  invisible(ggplot2::ggplot_build(module_plot))
+  box_plot <- plot_boxplot(iris, x = "Species", y = "Sepal.Length")
+  stopifnot(inherits(box_plot, "ggplot"))
+  invisible(ggplot2::ggplot_build(box_plot))
+})
+
 message("All source-level smoke tests passed.")

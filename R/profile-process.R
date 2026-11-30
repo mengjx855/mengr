@@ -1,621 +1,734 @@
-#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20240308, 20260923 ####
+#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20240308, 20261128 ####
 
-# 20231101: add all_group parameter in profile_filter().
-# 20231219: add function profile_replace().
-# 20250227: add function profile_top_n/frac().
-# 20250605: add function profile_aggregate().
-# 20250729: add a CLR vector transformation and the CLR profile transformation.
-# 20250823: add digits parameter in profile_trans* functions
-# 20260419: rename profile_smp2grp() as profile_collapse(), add updated for improving performance
-#           remove profile_smp2grp_1(), update profile_replace(), add Hellinger transformation.
-# 20260501 v0.4.1: update and re-coding by GPT-5.5.
-# 20260526 v0.4.2: add parameter 'remove_unknown' in profile_aggregate().
-#                   update function with removing *_rename() parameters.
-# 20260718 v0.4.3: add zero-variance feature filtering.
-# 20260916: rename vector transformations to `transform_log2()`, `transform_log10()`, and `transform_clr()`; standardize documentation.
-# 20260923: clarify metadata argument names and remove Chinese text from Roxygen documentation.
-# 20260923: add aggregate_df() for metadata-based numeric feature aggregation.
+# Profile processing utilities for feature-by-sample abundance matrices.
+#
+# 20240308: create profile processing functions.
+# 20250729: add CLR transformation.
+# 20260419: update profile_collapse() and add Hellinger transformation.
+# 20260916: standardize function naming, documentation, and code style.
+# 20260929: improve profile transformations and preserve dimension names.
+# 20261128: standardize function headers, internal utilities, and code formatting.
 
+#### transform_log2 20261128 ####
 
+# 对数值向量进行 log2 转换
+# x               : 待转换的数值向量
+# pseudocount     : 非正值或缺失值的替代伪计数
+# use_half_minimum: 是否使用最小正值的一半进行替换
+# 转换前调用 .check_log_input() 处理非正值及缺失值。
+# 返回保留原始 names 的数值向量
 
-#### transform_log2 ####
-# LOG transformation method in MaAsLin2
-# use_half_minimum = TRUE: 0 替换为最小正值的一半
-# use_half_minimum = FALSE: 0 替换为 pseudocount
-
-#' Log2 vector transformation
-#'
-#' `transform_log2()` replaces non-positive values when requested and applies a log2 transformation.
-#'
-#'
-#' @param x Primary vector or object supplied to the utility.
-#' @param pseudocount Positive value used to replace or offset zeros before logarithmic operations.
-#' @param use_half_minimum Whether non-positive values are replaced by half the smallest positive value.
+#' @title Log2 Transformation of a Numeric Vector
+#' @description Replace non-positive or missing values with a positive
+#'   value before applying a log2 transformation.
+#' @param x Numeric vector to transform.
+#' @param pseudocount Positive replacement value used when
+#'   `use_half_minimum = FALSE` or when no positive value is available.
+#' @param use_half_minimum Whether to use half of the smallest positive
+#'   value as the replacement.
 #' @return A numeric vector of log2-transformed values.
 #' @export
+
 transform_log2 <- function(x, pseudocount = 1e-6, use_half_minimum = TRUE) {
-  x <- as.numeric(x)
-
-  if (isTRUE(use_half_minimum)) {
-    min_pos <- min(x[x > 0], na.rm = TRUE)
-    if (!is.finite(min_pos)) min_pos <- pseudocount * 2
-    x[x <= 0 | is.na(x)] <- min_pos / 2
-  } else {
-    x[x <= 0 | is.na(x)] <- pseudocount
-  }
-
-  log2(x)
+  # 1. Prepare input
+  x <- .check_log_input(
+    x, pseudocount = pseudocount, use_half_minimum = use_half_minimum
+  )
+  
+  # 2. Log2 transformation
+  return(log2(x))
 }
 
-#' Log10 vector transformation
-#'
-#' `transform_log10()` replaces non-positive values when requested and applies a log10 transformation.
-#'
-#'
-#' @param x Primary vector or object supplied to the utility.
-#' @param pseudocount Positive value used to replace or offset zeros before logarithmic operations.
-#' @param use_half_minimum Whether non-positive values are replaced by half the smallest positive value.
+
+#### transform_log10 20261128 ####
+
+# 对数值向量进行 log10 转换
+# x               : 待转换的数值向量
+# pseudocount     : 非正值或缺失值的替代伪计数
+# use_half_minimum: 是否使用最小正值的一半进行替换
+# 转换前调用 .check_log_input() 处理非正值及缺失值。
+
+#' @title Log10 Transformation of a Numeric Vector
+#' @description Replace non-positive or missing values with a positive
+#'   value before applying a log10 transformation.
+#' @param x Numeric vector to transform.
+#' @param pseudocount Positive replacement value used when
+#'   `use_half_minimum = FALSE` or when no positive value is available.
+#' @param use_half_minimum Whether to use half of the smallest positive
+#'   value as the replacement.
 #' @return A numeric vector of log10-transformed values.
 #' @export
-#### transform_log10 ####
 
 transform_log10 <- function(x, pseudocount = 1e-6, use_half_minimum = TRUE) {
-  x <- as.numeric(x)
-
-  if (isTRUE(use_half_minimum)) {
-    min_pos <- min(x[x > 0], na.rm = TRUE)
-    if (!is.finite(min_pos)) min_pos <- pseudocount * 2
-    x[x <= 0 | is.na(x)] <- min_pos / 2
-  } else {
-    x[x <= 0 | is.na(x)] <- pseudocount
-  }
-
-  log10(x)
+  # 1. Prepare input
+  x <- .check_log_input(
+    x, pseudocount = pseudocount, use_half_minimum = use_half_minimum
+  )
+  
+  # 2. Log10 transformation
+  return(log10(x))
 }
 
-#' Centered log-ratio vector transformation
-#'
-#' `transform_clr()` applies a centered log-ratio transformation to one composition.
-#'
-#'
-#' @param x Primary vector or object supplied to the utility.
-#' @param pseudocount Positive value used to replace or offset zeros before logarithmic operations.
-#' @param use_half_minimum Whether non-positive values are replaced by half the smallest positive value.
-#' @return A numeric vector of centered log-ratio values.
+
+#### transform_clr 20261128 ####
+
+# 对单个组成向量进行中心化对数比（CLR）转换
+# x               : 数值向量，代表一个组成
+# pseudocount     : 非正值或缺失值的替代伪计数
+# use_half_minimum: 是否使用最小正值的一半进行替换
+# CLR = log(x) - mean(log(x))
+# 转换前使用 .check_log_input() 处理非正值及缺失值。
+
+#' @title Centered Log-Ratio Transformation of a Numeric Vector
+#' @description Apply the centered log-ratio (CLR) transformation to
+#'   a composition after replacing non-positive and missing values.
+#' @param x Numeric vector representing one composition.
+#' @param pseudocount Positive replacement value used when
+#'   `use_half_minimum = FALSE` or when no positive value is available.
+#' @param use_half_minimum Whether to use half of the smallest positive
+#'   value as the replacement.
+#' @return A numeric vector of CLR-transformed values.
 #' @export
-#### transform_clr ####
 
 transform_clr <- function(x, pseudocount = 1e-6, use_half_minimum = FALSE) {
-  x <- as.numeric(x)
-
-  if (isTRUE(use_half_minimum)) {
-    min_pos <- min(x[x > 0], na.rm = TRUE)
-    if (!is.finite(min_pos)) min_pos <- pseudocount * 2
-    x[x <= 0 | is.na(x)] <- min_pos / 2
-  } else {
-    x[x <= 0 | is.na(x)] <- pseudocount
-  }
-
-  gm <- exp(mean(log(x), na.rm = TRUE)) # 计算每行的几何均值
-  log(x) - log(gm) # 执行CLR转换：log(x) - log(几何均值)
+  # 1. Prepare input
+  x <- .check_log_input(
+    x, pseudocount = pseudocount, use_half_minimum = use_half_minimum
+  )
+  
+  # 2. Centered log-ratio transformation
+  log_x <- log(x)
+  clr <- log_x - mean(log_x)
+  
+  return(clr)
 }
 
-#### profile_trans_log2 ####
-# profile: 行为 feature，列为 sample 的丰度表
 
-#' Profile Trans Log2 utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param pseudocount Positive value used to replace or offset zeros before logarithmic operations.
-#' @param use_half_minimum Whether non-positive values are replaced by half the smallest positive value.
-#' @param digits Optional number of decimal digits retained.
-#' @return A feature-by-sample data frame after log2 transformation.
+#### profile_trans_log2 20261128 ####
+
+# 对 feature × sample 丰度表进行 log2 转换
+# profile         : 行为 feature、列为 sample 的丰度表
+# pseudocount     : 非正值或缺失值的替代伪计数
+# use_half_minimum: 是否使用每个 feature 最小正值的一半
+# 按 feature（行）执行转换，保留原始行名和列名。
+
+#' @title Log2 Transformation of a Feature Profile
+#' @description Apply a feature-wise log2 transformation to a
+#'   feature-by-sample abundance profile.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param pseudocount Positive replacement value for non-positive
+#'   or missing values.
+#' @param use_half_minimum Whether to use half of the smallest
+#'   positive value within each feature as the replacement.
+#' @return A feature-by-sample data frame of log2-transformed values.
 #' @export
-profile_trans_log2 <- function(profile, pseudocount = 1e-6,
-                               use_half_minimum = FALSE, digits = NULL) {
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- apply(profile, 1, \(x) {
-    transform_log2(x, pseudocount = pseudocount, use_half_minimum = use_half_minimum)
-  }) |>
-    t() |>
-    data.frame(check.names = FALSE)
 
-  if (!is.null(digits)) {
-    profile <- round(profile, digits = digits)
-  }
-
-  return(profile)
-}
-
-#' Profile Trans Log10 utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param pseudocount Positive value used to replace or offset zeros before logarithmic operations.
-#' @param use_half_minimum Whether non-positive values are replaced by half the smallest positive value.
-#' @param digits Optional number of decimal digits retained.
-#' @return A feature-by-sample data frame after log10 transformation.
-#' @export
-#### profile_trans_log10 ####
-
-profile_trans_log10 <- function(profile, pseudocount = 1e-6,
-                                use_half_minimum = FALSE, digits = NULL) {
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- apply(profile, 1, \(x) {
-    transform_log10(x, pseudocount = pseudocount, use_half_minimum = use_half_minimum)
-  }) |>
-    t() |>
-    data.frame(check.names = FALSE)
-
-  if (!is.null(digits)) {
-    profile <- round(profile, digits = digits)
-  }
-
-  return(profile)
-}
-
-#' Profile Trans Clr utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param pseudocount Positive value used to replace or offset zeros before logarithmic operations.
-#' @param use_half_minimum Whether non-positive values are replaced by half the smallest positive value.
-#' @param digits Optional number of decimal digits retained.
-#' @return A feature-by-sample data frame after sample-wise CLR transformation.
-#' @export
-#### profile_trans_clr ####
-
-profile_trans_clr <- function(profile, pseudocount = 1e-6,
-                              use_half_minimum = FALSE, digits = NULL) {
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- apply(profile, 2, \(x) {
-    transform_clr(x, pseudocount = pseudocount, use_half_minimum = use_half_minimum)
-  }) |>
-    data.frame(check.names = FALSE)
-
-  if (!is.null(digits)) {
-    profile <- round(profile, digits = digits)
-  }
-
-  return(profile)
-}
-
-#' Profile Trans Sqrt utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param digits Optional number of decimal digits retained.
-#' @return A feature-by-sample data frame after square-root transformation.
-#' @export
-#### profile_trans_sqrt ####
-
-profile_trans_sqrt <- function(profile, digits = NULL) {
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- sqrt(profile)
-
-  if (!is.null(digits)) {
-    profile <- round(profile, digits = digits)
-  }
-
-  return(profile)
-}
-
-#### profile_trans_ra ####
-# 将 profile 转换为百分比或相对丰度
-# profile: 行为 feature，列为 sample 的丰度表
-# base: 转换基数；base = 100 为百分比，base = 1 为相对丰度
-# digits: 保留小数位；NULL 表示不四舍五入
-# remove_empty: 是否删除全 0 行和全 0 列
-
-#' Profile Trans Ra utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param base Scaling constant used for relative-abundance output.
-#' @param digits Optional number of decimal digits retained.
-#' @param remove_empty Whether to remove samples whose total abundance is zero.
-#' @return A feature-by-sample relative-abundance or percentage data frame.
-#' @export
-profile_trans_ra <- function(
-  profile, base = 100, digits = 8, remove_empty = FALSE
+profile_trans_log2 <- function(
+  profile, pseudocount = 1e-6, use_half_minimum = FALSE
 ) {
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- as.matrix(profile)
-  suppressWarnings(storage.mode(profile) <- "numeric")
+  # 1. Prepare profile
+  profile <- .check_profile(profile)
+  
+  # 2. Transform each feature
+  transformed <- apply(profile, 1, \(x) {
+    transform_log2(
+      x, pseudocount = pseudocount,
+      use_half_minimum = use_half_minimum
+    )
+  })
+  
+  # 3. Restore feature-by-sample dimensions
+  # apply() 的结果方向为 sample × feature
+  # 强制恢复矩阵结构，避免单行或单列时自动降维
+  transformed <- matrix(
+    transformed, nrow = ncol(profile), ncol = nrow(profile)
+  ) |> t()
+  
+  dimnames(transformed) <- dimnames(profile)
+  
+  return(data.frame(transformed, check.names = FALSE))
+}
 
-  col_sum <- colSums(profile, na.rm = TRUE)
-  col_sum[col_sum == 0] <- NA_real_
 
-  profile <- sweep(profile, 2, col_sum, "/") * base
+#### profile_trans_log10 20261128 ####
+
+# 对 feature × sample 丰度表进行 log10 转换
+# profile         : 行为 feature、列为 sample 的丰度表
+# pseudocount     : 非正值或缺失值的替代伪计数
+# use_half_minimum: 是否使用每个 feature 最小正值的一半
+# 按 feature（行）执行转换，保留原始行名和列名。
+
+#' @title Log10 Transformation of a Feature Profile
+#' @description Apply a feature-wise log10 transformation to a
+#'   feature-by-sample abundance profile.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param pseudocount Positive replacement value for non-positive
+#'   or missing values.
+#' @param use_half_minimum Whether to use half of the smallest
+#'   positive value within each feature as the replacement.
+#' @return A feature-by-sample data frame of log10-transformed values.
+#' @export
+
+profile_trans_log10 <- function(
+  profile, pseudocount = 1e-6, use_half_minimum = FALSE
+) {
+  # 1. Prepare profile
+  profile <- .check_profile(profile)
+  
+  # 2. Transform each feature
+  transformed <- apply(profile, 1, \(x) {
+    transform_log10(
+      x, pseudocount = pseudocount,
+      use_half_minimum = use_half_minimum
+    )
+  })
+  
+  # 3. Restore feature-by-sample dimensions
+  # apply() 的结果方向为 sample × feature
+  transformed <- matrix(
+    transformed, nrow = ncol(profile), ncol = nrow(profile)
+  ) |> t()
+  
+  dimnames(transformed) <- dimnames(profile)
+  
+  return(data.frame(transformed, check.names = FALSE))
+}
+
+
+#### profile_trans_clr 20261128 ####
+
+# 对 feature × sample 丰度表进行 CLR 转换
+# profile         : 行为 feature、列为 sample 的丰度表
+# pseudocount     : 非正值或缺失值的替代伪计数
+# use_half_minimum: 是否使用每个 sample 最小正值的一半
+# 每个 sample 视为一个组成，按列执行 CLR 转换。
+# CLR = log(x) - mean(log(x))
+
+#' @title CLR Transformation of a Feature Profile
+#' @description Apply a sample-wise centered log-ratio (CLR)
+#'   transformation to a feature-by-sample abundance profile.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param pseudocount Positive replacement value for non-positive
+#'   or missing values.
+#' @param use_half_minimum Whether to use half of the smallest
+#'   positive value within each sample as the replacement.
+#' @return A feature-by-sample data frame of CLR-transformed values.
+#' @export
+
+profile_trans_clr <- function(
+    profile, pseudocount = 1e-6, use_half_minimum = FALSE
+) {
+  # 1. Prepare profile
+  profile <- .check_profile(profile)
+  
+  # 2. Transform each sample
+  transformed <- apply(profile, 2, \(x) {
+    transform_clr(
+      x, pseudocount = pseudocount,
+      use_half_minimum = use_half_minimum
+    )
+  })
+  
+  # 3. Restore feature-by-sample dimensions
+  # 强制恢复矩阵结构，避免 apply() 自动降维
+  transformed <- matrix(
+    transformed, nrow = nrow(profile), ncol = ncol(profile)
+  )
+  
+  dimnames(transformed) <- dimnames(profile)
+  
+  return(data.frame(transformed, check.names = FALSE))
+}
+
+
+#### profile_trans_sqrt 20261128 ####
+
+# 对 feature × sample 丰度表进行平方根转换
+# profile: 行为 feature、列为 sample 的非负丰度表
+# 对每个丰度值执行 sqrt()，保留原始行名和列名。
+
+#' @title Square-Root Transformation of a Feature Profile
+#' @description Apply an element-wise square-root transformation
+#'   to a non-negative feature-by-sample abundance profile.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @return A feature-by-sample data frame of square-root-transformed values.
+#' @export
+
+profile_trans_sqrt <- function(profile) {
+  profile <- .check_profile(profile)
+  
+  # 平方根转换要求输入值非负
+  if (any(profile < 0, na.rm = TRUE)) {
+    stop("Square-root transformation requires non-negative values.")
+  }
+  
+  profile <- sqrt(profile)
+  
+  return(data.frame(profile, check.names = FALSE))
+}
+
+
+#### profile_trans_ra 20261128 ####
+
+# 将 feature × sample 丰度表转换为相对丰度
+# profile     : 行为 feature、列为 sample 的丰度表
+# base        : 相对丰度缩放基数；1 为比例，100 为百分比
+# remove_empty: 是否删除全零 feature 和全零 sample
+# 按 sample（列）进行标准化，缺失值及非有限转换结果统一设为 0。
+# 保留原始计算精度，不进行四舍五入。
+
+#' @title Relative-Abundance Transformation of a Feature Profile
+#' @description Normalize each sample by its total abundance.
+#'   Missing and non-finite transformed values are replaced with zero.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param base Scaling constant. Use 1 for proportions
+#'   and 100 for percentages.
+#' @param remove_empty Whether to remove all-zero features and samples.
+#' @return A feature-by-sample relative-abundance data frame.
+#' @export
+
+profile_trans_ra <- function(profile, base = 100, remove_empty = FALSE) {
+  # 1. Prepare profile
+  profile <- .check_profile(profile)
+  
+  if (any(profile < 0, na.rm = TRUE)) {
+    stop("Relative-abundance transformation requires non-negative values.")
+  }
+  
+  # 2. Calculate relative abundance
+  # 每个 sample 的总丰度作为标准化分母
+  sample_sum <- colSums(profile, na.rm = TRUE)
+  
+  # 避免空样本除以 0
+  sample_sum[sample_sum == 0] <- NA_real_
+  
+  profile <- sweep(profile, 2, sample_sum, "/") * base
+  
+  # 缺失值及非有限转换结果统一设为 0
   profile[!is.finite(profile)] <- 0
-
-  if (!is.null(digits)) {
-    profile <- round(profile, digits = digits)
-  }
-
-  profile <- data.frame(profile, check.names = FALSE)
-
+  
+  # 3. Remove empty features and samples
   if (isTRUE(remove_empty)) {
-    profile <- profile[
-      rowSums(profile, na.rm = TRUE) != 0,
-      colSums(profile, na.rm = TRUE) != 0,
-      drop = FALSE
-    ]
+    profile <- profile[rowSums(profile) != 0, colSums(profile) != 0, drop = FALSE]
   }
-
-  return(profile)
+  
+  return(data.frame(profile, check.names = FALSE))
 }
 
-#### profile_trans_hellinger ####
-# Hellinger 转换，返回方向仍然是 feature × sample
 
-#' Profile Trans Hellinger utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param digits Optional number of decimal digits retained.
-#' @return A feature-by-sample Hellinger-transformed data frame.
+#### profile_trans_hellinger 20261128 ####
+
+# 对 feature × sample 丰度表进行 Hellinger 转换
+# profile: 行为 feature、列为 sample 的非负丰度表
+# Hellinger = sqrt(x / sample_total)
+# 使用 vegan::decostand() 按 sample 进行转换。
+
+#' @title Hellinger Transformation of a Feature Profile
+#' @description Apply a sample-wise Hellinger transformation to a
+#'   non-negative feature-by-sample abundance profile.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @return A feature-by-sample data frame of Hellinger-transformed values.
 #' @export
-profile_trans_hellinger <- function(profile, digits = NULL) {
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- vegan::decostand(t(profile), method = "hellinger") |>
-    t() |>
-    data.frame(check.names = FALSE)
 
-  if (!is.null(digits)) {
-    profile <- round(profile, digits = digits)
+profile_trans_hellinger <- function(profile) {
+  profile <- .check_profile(profile)
+  
+  if (any(profile < 0, na.rm = TRUE)) {
+    stop("Hellinger transformation requires non-negative values.")
   }
-
-  return(profile)
+  
+  # vegan::decostand() 使用 sample × feature 结构
+  # 因此先转置，转换完成后恢复原始方向
+  profile <- vegan::decostand(t(profile), method = "hellinger") |> 
+    t()
+  
+  return(data.frame(profile, check.names = FALSE))
 }
 
-#### profile_collapse ####
+
+#### profile_collapse 20261129 ####
+
 # 按样本分组对 profile 进行合并
-# profile: 行为 feature，列为 sample 的丰度表
-# group: 样本分组表
-# sample_col: group 中样本列名
-# group_col: group 中分组列名
-# method: mean / median / sum 或自定义函数
-# na_fill: 是否填充 profile 中 NA；NULL 表示不填充
+# profile    : 行为 feature，列为 sample 的丰度表
+# sample_meta: 样本分组信息表
+# sample_col : 样本 ID 列名，默认 "sample"
+# group_col  : 分组列名，默认 "group"
+# method     : "mean"、"median"、"sum" 或自定义函数
+# na_fill    : NA 填充值；NULL 表示不填充
+# group_level: 指定输出分组顺序；NULL 使用原始分组出现顺序
+# 
+# 输出：行为 feature，列为 group 的数值 data.frame
+# 未匹配的样本及缺失分组标签的样本不参与计算
 
-#' Profile Collapse utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param sample_meta A sample metadata table containing sample and group columns.
-#' @param sample_col Name of the sample-identifier column.
+#' @title Collapse a Feature Profile by Sample Groups
+#' @description Aggregate a feature-by-sample profile according to
+#'   sample groups using a summary function.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param sample_meta A sample metadata table.
+#' @param sample_col Name of the sample identifier column.
 #' @param group_col Name of the grouping column.
-#' @param method Analysis or summary method; supported values are shown in the usage.
-#' @param na_fill Value used to replace missing observations before analysis.
+#' @param method Summary method: "mean", "median", "sum", or a function
+#'   returning one numeric value per feature.
+#' @param na_fill Value used to replace missing observations.
+#'   NULL preserves missing values, which are omitted during aggregation.
 #' @param group_level Optional order of group levels.
-#' @return A feature-by-group data frame produced by the requested summary function.
+#' @return A feature-by-group numeric data frame.
 #' @export
+
 profile_collapse <- function(
   profile, sample_meta, sample_col = "sample", group_col = "group",
   method = c("mean", "median", "sum"), na_fill = 0, group_level = NULL
 ) {
-  group <- sample_meta
-  if (is.function(method)) {
-    stat_fun <- method
+  # 1. Prepare method
+  stat_fun <- if (is.function(method)) {
+    method
   } else {
-    method <- match.arg(method)
-    stat_fun <- match.fun(method)
+    match.fun(match.arg(method))
   }
-
-  profile <- data.frame(profile, check.names = FALSE)
-  group <- data.frame(group, check.names = FALSE)
-
-  if (!all(c(sample_col, group_col) %in% colnames(group))) {
-    stop("group should contain columns: ", sample_col, " | ", group_col)
+  
+  # 2. Prepare data
+  aligned <- .align_profile_meta(profile, sample_meta, sample_col)
+  
+  profile <- aligned$profile
+  sample_meta <- aligned$sample_meta
+  
+  .check_columns(sample_meta, group_col, object = "sample_meta")
+  
+  if (!all(vapply(profile, is.numeric, logical(1)))) {
+    stop("All profile columns must be numeric.")
   }
-
-  if (anyDuplicated(group[[sample_col]])) {
-    stop("Duplicated sample names found in group table.")
-  }
-
-  sample_use <- intersect(colnames(profile), group[[sample_col]])
-
-  if (length(sample_use) == 0) {
-    stop("No matched samples between profile and group table.")
-  }
-
-  profile <- profile[, sample_use, drop = FALSE]
-
+  
   if (!is.null(na_fill)) {
     profile[is.na(profile)] <- na_fill
   }
-
-  meta <- group |>
-    dplyr::select(
-      sample = dplyr::all_of(sample_col),
-      group = dplyr::all_of(group_col)
-    )
-
-  profile_long_df <- data.frame(t(profile), check.names = FALSE) |>
-    tibble::rownames_to_column("sample") |>
-    dplyr::left_join(meta, by = "sample") |>
+  
+  # 3. Prepare sample metadata
+  meta <- sample_meta |>
+    dplyr::transmute(
+      sample = .data[[sample_col]],
+      group = as.character(.data[[group_col]])
+    ) |>
     dplyr::filter(!is.na(group))
-
+  
   if (is.null(group_level)) {
-    group_level <- unique(profile_long_df$group)
+    group_level <- unique(meta$group)
+  } else if (anyDuplicated(group_level) ||
+             !setequal(group_level, unique(meta$group))) {
+    stop("group_level must contain all observed groups exactly once.")
   }
-
-  profile_long_df <- profile_long_df |>
-    dplyr::mutate(group = factor(group, levels = group_level))
-
-  profile <- profile_long_df |>
+  
+  meta$group <- factor(meta$group, levels = group_level)
+  
+  # 4. Convert profile to sample-by-feature data
+  profile_df <- data.frame(t(as.matrix(profile)), check.names = FALSE) |>
+    tibble::rownames_to_column("sample") |>
+    dplyr::inner_join(meta, by = "sample")
+  
+  # 5. Collapse profile by groups
+  result <- profile_df |>
     dplyr::select(-sample) |>
     dplyr::group_by(group) |>
     dplyr::summarise(
-      dplyr::across(dplyr::where(is.numeric), \(x) stat_fun(x, na.rm = TRUE)),
+      dplyr::across(
+        dplyr::everything(), \(x) stat_fun(x, na.rm = TRUE)
+      ),
       .groups = "drop"
     ) |>
     tibble::column_to_rownames("group") |>
     t() |>
     data.frame(check.names = FALSE)
-
-  return(profile)
+  
+  return(result)
 }
 
-#### profile_filter ####
-# 根据 prevalence 或出现样本数过滤 profile
-# by_group = FALSE: 在所有样本中筛选
-# by_group = TRUE: 在每个分组内筛选
-# all_group = TRUE: 所有组都必须通过
-# n_group: 至少几个组通过
 
-#' Profile Filter utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param sample_meta A sample metadata table containing sample and group columns.
-#' @param sample_col Name of the sample-identifier column.
-#' @param group_col Name of the grouping column.
-#' @param by_group Whether calculations are performed separately within each group.
-#' @param all_group Whether every group, rather than at least `n_group`, must pass filtering.
-#' @param n_group Minimum number of groups that must pass the filtering criterion.
-#' @param min_prevalence Minimum fraction of samples in which a feature must be present.
-#' @param min_n Minimum number of samples in which a feature must be present.
-#' @param min_abundance Minimum abundance above which a feature is considered present.
+#### profile_filter 20261128 ####
+
+# 根据检出率或检出样本数过滤 feature
+# profile       : 行为 feature、列为 sample 的丰度表
+# sample_meta   : 样本分组信息表
+# sample_col    : 样本 ID 列名
+# group_col     : 样本分组列名
+# by_group      : 是否按分组分别进行过滤
+#   by_group = FALSE: 在全部样本中进行过滤。
+#   by_group = TRUE : 分别计算各组的检出率或检出样本数。
+# all_group     : TRUE 要求所有分组均满足过滤条件
+# n_group       : 至少满足过滤条件的分组数量
+# min_prevalence: 最低检出比例，范围 0-1
+# min_n         : 最低检出样本数；非 NULL 时优先于 min_prevalence
+# min_abundance : 检出阈值，丰度大于该值视为存在
+# 缺失丰度视为未检出，保留原始样本列。
+
+#' @title Filter Features by Detection Prevalence
+#' @description Filter features based on detection prevalence or
+#'   occurrence counts across all samples or within sample groups.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param sample_meta Optional sample metadata table.
+#' @param sample_col Column containing sample identifiers.
+#' @param group_col Column containing sample groups.
+#' @param by_group Whether to perform filtering within sample groups.
+#' @param all_group Whether all groups must pass the filtering criterion.
+#' @param n_group Minimum number of groups required to pass.
+#' @param min_prevalence Minimum detection fraction between 0 and 1.
+#' @param min_n Minimum number of detected samples. If specified,
+#'   this takes precedence over `min_prevalence`.
+#' @param min_abundance Abundance threshold above which a feature is detected.
 #' @return A filtered feature-by-sample data frame.
 #' @export
+
 profile_filter <- function(
   profile, sample_meta = NULL, sample_col = "sample", group_col = "group",
   by_group = FALSE, all_group = FALSE, n_group = 1,
   min_prevalence = 0.1, min_n = NULL, min_abundance = 0
 ) {
-  group <- sample_meta
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- as.matrix(profile)
-  suppressWarnings(storage.mode(profile) <- "numeric")
-
+  # 1. Prepare profile
+  profile <- .check_profile(profile)
+  
+  # 丰度严格大于阈值视为检出，NA 视为未检出
   present <- !is.na(profile) & profile > min_abundance
-
-  ## 不分组过滤
+  
+  # 2. Filter across all samples
   if (isFALSE(by_group)) {
-    present_n <- rowSums(present, na.rm = TRUE)
-
-    if (!is.null(min_n)) {
-      keep <- present_n >= min_n
+    present_n <- rowSums(present)
+    
+    keep <- if (!is.null(min_n)) {
+      present_n >= min_n
     } else {
-      keep <- present_n / ncol(profile) >= min_prevalence
+      present_n / ncol(profile) >= min_prevalence
     }
-
-    profile <- profile[keep, , drop = FALSE]
-    return(data.frame(profile, check.names = FALSE))
+    
+    return(data.frame(
+      profile[keep, , drop = FALSE], check.names = FALSE
+    ))
   }
-
-  ## 分组过滤
-  if (is.null(group)) {
-    stop("if by_group = TRUE, group should be provided.")
+  
+  # 3. Prepare sample groups
+  if (is.null(sample_meta)) {
+    stop("sample_meta is required when by_group = TRUE.")
   }
-
-  group <- data.frame(group, check.names = FALSE)
-
-  if (!all(c(sample_col, group_col) %in% colnames(group))) {
-    stop("group should contain columns: ", sample_col, " | ", group_col)
+  
+  sample_meta <- data.frame(sample_meta, check.names = FALSE)
+  
+  .check_columns(sample_meta, c(sample_col, group_col), object = "sample_meta")
+  
+  if (anyDuplicated(sample_meta[[sample_col]])) {
+    stop("Duplicated sample names found in sample_meta.")
   }
-
-  if (anyDuplicated(group[[sample_col]])) {
-    stop("Duplicated sample names found in group table.")
+  
+  # 按 profile 的样本顺序匹配 metadata
+  sample_meta <- sample_meta[
+    match(colnames(profile), sample_meta[[sample_col]]), ,
+    drop = FALSE
+  ]
+  
+  if (anyNA(sample_meta[[sample_col]]) || anyNA(sample_meta[[group_col]])) {
+    stop("Some profile samples have missing metadata or group labels.")
   }
-
-  group <- group[match(colnames(profile), group[[sample_col]]), ]
-
-  if (any(is.na(group[[sample_col]])) || any(is.na(group[[group_col]]))) {
-    miss <- colnames(profile)[is.na(group[[sample_col]]) | is.na(group[[group_col]])]
-    stop(
-      "Some profile samples are not found in group table: ",
-      paste(utils::head(miss, 10), collapse = ", ")
-    )
-  }
-
-  group_vec <- as.character(group[[group_col]])
+  
+  group_vec <- as.character(sample_meta[[group_col]])
   group_level <- unique(group_vec)
 
-  count_mat <- sapply(group_level, \(x) {
-    rowSums(present[, group_vec == x, drop = FALSE], na.rm = TRUE)
-  })
-
-  if (is.null(dim(count_mat))) {
-    count_mat <- matrix(
-      count_mat,
-      nrow = nrow(profile),
-      ncol = length(group_level),
-      dimnames = list(rownames(profile), group_level)
-    )
-  }
-
+  # 4. Calculate detection counts within groups
+  count_mat <- vapply(group_level, \(x) {
+    rowSums(present[, group_vec == x, drop = FALSE])
+  }, FUN.VALUE = numeric(nrow(profile)))
+  
+  # 恢复 feature × group 矩阵结构，避免自动降维
+  count_mat <- matrix(
+    count_mat, nrow = nrow(profile), ncol = length(group_level),
+    dimnames = list(rownames(profile), group_level)
+  )
+  
+  # 5. Apply filtering criteria
   if (!is.null(min_n)) {
     pass_mat <- count_mat >= min_n
   } else {
     group_size <- as.numeric(table(factor(group_vec, levels = group_level)))
     pass_mat <- sweep(count_mat, 2, group_size, "/") >= min_prevalence
   }
-
-  if (isTRUE(all_group)) {
-    keep <- rowSums(pass_mat, na.rm = TRUE) == ncol(pass_mat)
+  
+  # 判断每个 feature 满足过滤条件的分组数量
+  keep <- if (isTRUE(all_group)) {
+    rowSums(pass_mat) == ncol(pass_mat)
   } else {
-    keep <- rowSums(pass_mat, na.rm = TRUE) >= n_group
+    rowSums(pass_mat) >= n_group
   }
 
+  # 6. Format output
   profile <- profile[keep, , drop = FALSE]
-
+  
   return(data.frame(profile, check.names = FALSE))
 }
 
-#### profile_top_n ####
+
+#### profile_top_n 20261128 ####
+
 # 选择丰度最高的前 n 个 feature
-# profile: 行为 feature，列为 sample 的丰度表
-# n: 保留 feature 数
-# out_other: 是否将未进入 top n 的 feature 合并为 Other
-# other_name: 合并后的名称
-# sort_method: 排序方法，可选 mean / sum / median，也可以输入自定义函数
+# profile       : 行为 feature、列为 sample 的丰度表
+# n             : 保留的 feature 数量
+# collapse_other: 是否将剩余 feature 合并为 Other
+# other_name    : 剩余 feature 合并后的名称
+# rank_method   : 排名依据，mean、sum、median 或自定义函数
+# 根据各 feature 在全部样本中的汇总统计量进行降序排列。
+# out_other = TRUE 时，将未进入 Top n 的 feature 丰度合并求和。
+# 返回按丰度排序的 feature × sample 丰度表。
 
-#' Profile Top n utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param n Requested number of values, features, or results.
-#' @param out_other Whether discarded features are combined into an `Other` category.
-#' @param other_name Label assigned to features combined into the residual category.
-#' @param sort_method Summary statistic or function used to rank features.
-#' @return A feature-by-sample data frame retaining the top-ranked features and, optionally, an `Other` row.
+#' @title Select Top Abundant Features
+#' @description Select the highest-ranking features based on a
+#'   summary statistic and optionally combine remaining features
+#'   into a residual category.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param n Number of top features to retain.
+#' @param collapse_other Whether to combine remaining features.
+#' @param other_name Name of the residual category.
+#' @param rank_method Ranking method: "mean", "sum", "median",
+#'   or a custom summary function.
+#' @return A feature-by-sample data frame containing top-ranked
+#'   features and optionally a residual category.
 #' @export
-profile_top_n <- function(profile, n = 12, out_other = FALSE,
-                          other_name = "Other",
-                          sort_method = c("mean", "sum", "median")) {
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- as.matrix(profile)
-  suppressWarnings(storage.mode(profile) <- "numeric")
 
-  if (n <= 0) {
-    stop("n should be > 0.")
-  }
+profile_top_n <- function(
+  profile, n = 12, collapse_other = FALSE, other_name = "Other", 
+  rank_method = c("mean", "sum", "median")
+) {
+  # 1. Prepare profile
+  profile <- .check_profile(profile)
+  
+  if (n <= 0) stop("n must be greater than zero.")
 
-  if (nrow(profile) == 0) {
-    return(data.frame())
-  }
-
+  if (nrow(profile) == 0L) return(data.frame())
+  
   n <- min(n, nrow(profile))
 
-  if (is.function(sort_method)) {
-    stat <- apply(profile, 1, \(x) sort_method(x, na.rm = TRUE))
+  # 2. Calculate ranking statistics
+  if (is.function(rank_method)) {
+    stat <- apply(profile, 1, \(x) rank_method(x, na.rm = TRUE))
   } else {
-    sort_method <- match.arg(sort_method)
+    rank_method <- match.arg(rank_method)
+    
+    stat <- switch(
+      rank_method,
+      mean = rowMeans(profile, na.rm = TRUE),
+      sum = rowSums(profile, na.rm = TRUE),
+      median = apply(profile, 1, stats::median, na.rm = TRUE)
+    )
   }
-
-  if (!is.function(sort_method) && sort_method == "mean") {
-    stat <- rowMeans(profile, na.rm = TRUE)
-  } else if (!is.function(sort_method) && sort_method == "sum") {
-    stat <- rowSums(profile, na.rm = TRUE)
-  } else if (!is.function(sort_method) && sort_method == "median") {
-    stat <- apply(profile, 1, stats::median, na.rm = TRUE)
-  }
-
-  feats <- names(sort(stat, decreasing = TRUE))[seq_len(n)]
-
-  if (isFALSE(out_other)) {
-    profile <- profile[feats, , drop = FALSE]
+  
+  # 按统计量降序排列，缺失统计量排在最后
+  idx <- utils::head(order(stat, decreasing = TRUE), n)
+  feats <- rownames(profile)[idx]
+  
+  # 3. Select top features
+  if (isFALSE(collapse_other)) {
+    profile <- profile[idx, , drop = FALSE]
   } else {
+    # 将未进入 Top n 的 feature 统一合并为 Other
     group <- rownames(profile)
     group[!group %in% feats] <- other_name
-
+    
     profile <- rowsum(profile, group = group, reorder = FALSE, na.rm = TRUE)
-
-    row_order <- c(feats[feats %in% rownames(profile)], other_name)
+    
+    # 保留 Top n 的排序顺序，将 Other 放在最后
+    row_order <- unique(c(setdiff(feats, other_name), other_name))
     row_order <- row_order[row_order %in% rownames(profile)]
-
+    
     profile <- profile[row_order, , drop = FALSE]
   }
 
   return(data.frame(profile, check.names = FALSE))
 }
 
-#### profile_top_frac ####
+
+#### profile_top_frac 20261128 ####
+
 # 按比例选择丰度最高的 feature
-# frac: 保留比例，范围为 (0, 1]
-# out_other: 是否将未进入 top fraction 的 feature 合并为 Other
+# profile       : 行为 feature、列为 sample 的丰度表
+# frac          : 保留比例，范围 (0, 1]
+# collapse_other: 是否将其余 feature 合并为 Other
+# other_name    : 其余 feature 合并后的名称
+# rank_method   : 排序方法，mean、sum、median 或自定义函数
+# 根据 feature 总数和 frac 计算需要保留的 feature 数量。
+# 非空 profile 至少保留一个 feature。
+# 复用 profile_top_n() 完成排序和筛选。
 
-#' Profile Top Frac utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param frac Fraction of the highest-ranking features retained.
-#' @param out_other Whether discarded features are combined into an `Other` category.
-#' @param other_name Label assigned to features combined into the residual category.
-#' @param sort_method Summary statistic or function used to rank features.
-#' @return A feature-by-sample data frame retaining the requested top fraction and, optionally, an `Other` row.
+#' @title Select Top Fraction of Abundant Features
+#' @description Retain the highest-ranking fraction of features
+#'   using the ranking and aggregation options of `profile_top_n()`.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param frac Fraction of features retained, within (0, 1].
+#' @param collapse_other Whether to combine remaining features.
+#' @param other_name Name of the residual category.
+#' @param rank_method Ranking method: "mean", "sum", "median",
+#'   or a custom summary function.
+#' @return A feature-by-sample data frame containing selected
+#'   features and optionally a residual category.
 #' @export
-profile_top_frac <- function(profile, frac = 0.1, out_other = FALSE,
-                             other_name = "Other",
-                             sort_method = c("mean", "sum", "median")) {
-  profile <- data.frame(profile, check.names = FALSE)
 
+profile_top_frac <- function(
+    profile, frac = 0.1, collapse_other = FALSE, other_name = "Other",
+    rank_method = c("mean", "sum", "median")
+) {
   if (!is.numeric(frac) || frac <= 0 || frac > 1) {
-    stop("frac should be in (0, 1].")
+    stop("frac must be within (0, 1].")
   }
-
-  if (nrow(profile) == 0) {
-    return(data.frame())
-  }
-
-  n <- max(1, floor(nrow(profile) * frac))
-
-  profile <- profile_top_n(
-    profile = profile,
-    n = n,
-    out_other = out_other,
-    other_name = other_name,
-    sort_method = sort_method
+  
+  if (nrow(profile) == 0L) return(data.frame())
+  
+  # 根据比例计算保留数量，至少保留一个 feature
+  n <- max(1L, floor(nrow(profile) * frac))
+  
+  profile_top_n(
+    profile = profile, n = n, collapse_other = collapse_other,
+    other_name = other_name, rank_method = rank_method
   )
-
-  return(profile)
 }
 
-#### profile_replace ####
-# replace values <= min_value with fill_value
-# trans_ra = TRUE: 先转为相对丰度/百分比
 
-#' Profile Replace utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param min_value Minimum abundance threshold; smaller values are replaced.
-#' @param fill_value Value assigned to observations that fail the replacement threshold.
-#' @param trans_ra Whether abundances are converted to relative abundance before analysis.
-#' @param base Scaling constant used for relative-abundance output.
-#' @param remove_empty Whether to remove samples whose total abundance is zero.
-#' @return A feature-by-sample data frame with values below the threshold replaced.
+#### profile_replace 20261128 ####
+
+# 根据丰度阈值替换 profile 中的数值
+# profile     : 行为 feature、列为 sample 的丰度表
+# min_value   : 丰度阈值，小于或等于该值时替换
+# fill_value  : 替换后的数值，默认 0
+# trans_ra    : 是否先转换为相对丰度
+# base        : 相对丰度缩放基数，默认 100
+# remove_empty: 是否删除全部为 fill_value 的 feature 和 sample
+#
+# 将非有限值及小于或等于 min_value 的丰度替换为 fill_value。
+# trans_ra = TRUE 时，在替换前按样本进行相对丰度转换。
+
+#' @title Replace Low-Abundance Values in a Feature Profile
+#' @description Replace abundances at or below a specified threshold,
+#'   optionally after relative-abundance normalization.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param min_value Abundance threshold at or below which values are replaced.
+#' @param fill_value Replacement value for low or non-finite abundances.
+#' @param trans_ra Whether to calculate relative abundance before replacement.
+#' @param base Scaling constant for relative abundance.
+#' @param remove_empty Whether to remove features and samples containing
+#'   only replacement values.
+#' @return A feature-by-sample data frame with replaced values.
 #' @export
-profile_replace <- function(profile, min_value = 1, fill_value = 0,
-                            trans_ra = FALSE, base = 100,
-                            remove_empty = TRUE) {
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- as.matrix(profile)
-  suppressWarnings(storage.mode(profile) <- "numeric")
 
+profile_replace <- function(
+  profile, min_value = 1, fill_value = 0,
+  trans_ra = FALSE, base = 100, remove_empty = TRUE
+) {
+  # 1. Prepare profile
+  profile <- .check_profile(profile)
+  
+  # 2. Optional relative-abundance transformation
   if (isTRUE(trans_ra)) {
-    col_sum <- colSums(profile, na.rm = TRUE)
-    col_sum[col_sum == 0] <- NA_real_
-    profile <- sweep(profile, 2, col_sum, "/") * base
+    sample_sum <- colSums(profile, na.rm = TRUE)
+    sample_sum[sample_sum == 0] <- NA_real_
+    profile <- sweep(profile, 2, sample_sum, "/") * base
   }
-
+  
+  # 3. Replace low-abundance and non-finite values
   profile[!is.finite(profile)] <- fill_value
   profile[profile <= min_value] <- fill_value
-
+ 
+  # 4. Remove empty features and samples
   if (isTRUE(remove_empty)) {
     profile <- profile[
       rowSums(profile != fill_value, na.rm = TRUE) > 0,
@@ -623,313 +736,335 @@ profile_replace <- function(profile, min_value = 1, fill_value = 0,
       drop = FALSE
     ]
   }
-
+  
   return(data.frame(profile, check.names = FALSE))
 }
 
-#### profile_adjacency ####
-# 将 profile 转换为 feature × sample 的存在/缺失矩阵
-# logical = TRUE: 输出 TRUE/FALSE
-# logical = FALSE: 输出 1/0
-# min_abundance: 大于该阈值视为存在
 
-#' Profile Adjacency utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param logical Whether the adjacency matrix contains logical presence/absence values.
-#' @param min_abundance Minimum abundance above which a feature is considered present.
-#' @return A feature-by-sample presence/absence data frame, logical or numeric as requested.
+#### profile_adjacency 20261128 ####
+
+# 将丰度表转换为 feature × sample 的存在/缺失矩阵
+# profile      : 行为 feature、列为 sample 的丰度表
+# logical      : TRUE 返回 TRUE/FALSE；FALSE 返回 1/0
+# min_abundance: 检出阈值，丰度严格大于该值视为存在
+#
+# 缺失丰度视为未检出。
+# 返回与原始 profile 维度一致的数据框。
+
+#' @title Convert a Feature Profile to Presence-Absence Data
+#' @description Convert feature abundances to presence-absence values
+#'   using a specified detection threshold.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param logical Whether to return logical values instead of integers.
+#' @param min_abundance Abundance threshold above which a feature is detected.
+#' @return A feature-by-sample data frame of logical or binary values.
 #' @export
+
 profile_adjacency <- function(profile, logical = FALSE, min_abundance = 0) {
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- as.matrix(profile)
-  suppressWarnings(storage.mode(profile) <- "numeric")
-
+  
+  profile <- .check_profile(profile)
+  
+  # 丰度严格大于阈值视为存在，NA 视为不存在
   profile <- !is.na(profile) & profile > min_abundance
-
+  
+  # 默认返回 1/0，而非 TRUE/FALSE
   if (isFALSE(logical)) {
     storage.mode(profile) <- "integer"
   }
-
-  profile <- data.frame(profile, check.names = FALSE)
-
-  return(profile)
+  
+  return(data.frame(profile, check.names = FALSE))
 }
 
-#### profile_prevalence ####
-# 计算 feature 在全部样本或各分组中的流行率
-# profile: 行为 feature，列为 sample 的丰度表
-# group: 样本分组表
-# by_group: 是否按分组计算
-# min_abundance: 大于该值视为存在
-# count: TRUE 输出出现样本数；FALSE 输出流行率
-# base: count = FALSE 时的基数；100 表示百分比，1 表示比例
 
-#' Profile Prevalence utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param sample_meta A sample metadata table containing sample and group columns.
-#' @param by_group Whether calculations are performed separately within each group.
-#' @param sample_col Name of the sample-identifier column.
-#' @param group_col Name of the grouping column.
-#' @param min_abundance Minimum abundance above which a feature is considered present.
-#' @param count Whether prevalence is returned as sample counts instead of proportions.
-#' @param base Scaling constant used for relative-abundance output.
-#' @return A feature-level data frame of occurrence counts or prevalence, optionally stratified by group.
+#### profile_prevalence 20261128 ####
+
+# 计算 feature 在全部样本或不同分组中的检出率
+#
+# profile      : 行为 feature、列为 sample 的丰度表
+# sample_meta  : 样本分组信息表
+# by_group     : 是否按样本分组计算
+# sample_col   : 样本 ID 列名
+# group_col    : 样本分组列名
+# min_abundance: 检出阈值，丰度大于该值视为存在
+# count        : TRUE 返回检出样本数；FALSE 返回检出率
+# base         : 检出率缩放基数，1 为比例，100 为百分比
+#
+# 缺失丰度视为未检出。
+# 分组统计仅使用匹配且具有有效分组标签的样本。
+# 不分组时返回 name 和 prevalence 两列。
+# 分组时返回行为 feature、列为 group 的数据框。
+
+#' @title Calculate Feature Detection Prevalence
+#' @description Calculate feature detection counts or prevalence
+#'   across all samples or separately within metadata groups.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param sample_meta Optional sample metadata table.
+#' @param by_group Whether to calculate prevalence within sample groups.
+#' @param sample_col Column containing sample identifiers.
+#' @param group_col Column containing sample groups.
+#' @param min_abundance Abundance threshold above which a feature is detected.
+#' @param count Whether to return detection counts instead of prevalence.
+#' @param base Scaling constant for prevalence proportions.
+#' @return A feature-level data frame containing detection counts
+#'   or prevalence, optionally stratified by sample group.
 #' @export
-profile_prevalence <- function(profile, sample_meta = NULL, by_group = TRUE,
-                               sample_col = "sample", group_col = "group",
-                               min_abundance = 0, count = FALSE, base = 100) {
-  group <- sample_meta
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- as.matrix(profile)
-  suppressWarnings(storage.mode(profile) <- "numeric")
 
-  present <- !is.na(profile) & profile > min_abundance
-
-  ## 全部样本
+profile_prevalence <- function(
+    profile, sample_meta = NULL, by_group = TRUE,
+    sample_col = "sample", group_col = "group",
+    min_abundance = 0, count = FALSE, base = 100
+) {
+  # 1. Prepare profile
+  profile <- .check_profile(profile)
+  
+  # 2. Calculate prevalence across all samples
   if (isFALSE(by_group)) {
-    value <- rowSums(present, na.rm = TRUE)
-
+    present <- !is.na(profile) & profile > min_abundance
+    value <- rowSums(present)
+    
     if (isFALSE(count)) {
       value <- value / ncol(profile) * base
     }
-
-    out <- data.frame(
+    
+    return(data.frame(
       name = rownames(profile),
       prevalence = value,
       check.names = FALSE
-    )
-
-    return(out)
+    ))
   }
 
-  ## 分组样本
-  if (is.null(group)) {
-    stop("if by_group = TRUE, group should be provided.")
+  # 3. Align profile and sample metadata
+  if (is.null(sample_meta)) {
+    stop("sample_meta is required when by_group = TRUE.")
   }
-
-  group <- data.frame(group, check.names = FALSE)
-
-  if (!all(c(sample_col, group_col) %in% colnames(group))) {
-    stop("group should contain columns: ", sample_col, " | ", group_col)
-  }
-
-  sample_use <- intersect(colnames(profile), group[[sample_col]])
-
-  if (length(sample_use) == 0) {
-    stop("No matched samples between profile and group table.")
-  }
-
-  present <- present[, sample_use, drop = FALSE]
-
-  group_vec <- group[[group_col]][match(sample_use, group[[sample_col]])]
+  
+  aligned <- .align_profile_meta(profile, sample_meta, sample_col)
+  
+  profile <- as.matrix(aligned$profile)
+  sample_meta <- aligned$sample_meta
+  
+  .check_columns(sample_meta, group_col, object = "sample_meta")
+  
+  # 排除缺失分组标签的样本
+  keep <- !is.na(sample_meta[[group_col]])
+  profile <- profile[, keep, drop = FALSE]
+  
+  group_vec <- as.character(sample_meta[[group_col]][keep])
   group_level <- unique(group_vec)
-
-  out <- sapply(group_level, \(x) {
-    rowSums(present[, group_vec == x, drop = FALSE], na.rm = TRUE)
-  })
-
-  if (is.null(dim(out))) {
-    out <- matrix(
-      out,
-      nrow = nrow(profile),
-      ncol = length(group_level),
-      dimnames = list(rownames(profile), group_level)
-    )
-  }
-
+  
+  # 4. Calculate detection counts within groups
+  present <- !is.na(profile) & profile > min_abundance
+  
+  result <- vapply(group_level, \(x) {
+    rowSums(present[, group_vec == x, drop = FALSE])
+  }, FUN.VALUE = numeric(nrow(profile)))
+  
+  # 保留 feature × group 结构，避免单行或单组时自动降维
+  result <- matrix(
+    result, nrow = nrow(profile), ncol = length(group_level),
+    dimnames = list(rownames(profile), group_level)
+  )
+  
+  # 5. Convert detection counts to prevalence
   if (isFALSE(count)) {
     group_size <- as.numeric(table(factor(group_vec, levels = group_level)))
-    out <- sweep(out, 2, group_size, "/") * base
+    result <- sweep(result, 2, group_size, "/") * base
   }
-
-  out <- data.frame(out, check.names = FALSE)
-
-  return(out)
+  
+  return(data.frame(result, check.names = FALSE))
 }
 
-#### profile_statistics ####
-# 计算 profile 的基础统计量
-# by_group = TRUE: 每组分别计算 mean/sd/median/prevalence
-# by_group = FALSE: 所有样本整体计算
 
-#' Profile Statistics utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param sample_meta A sample metadata table containing sample and group columns.
-#' @param by_group Whether calculations are performed separately within each group.
-#' @param sample_col Name of the sample-identifier column.
-#' @param group_col Name of the grouping column.
-#' @param min_abundance Minimum abundance above which a feature is considered present.
-#' @param base Scaling constant used for relative-abundance output.
-#' @return A feature-level data frame of abundance and prevalence summaries, optionally stratified by group.
+#### profile_statistics 20261128 ####
+
+# 计算 feature 在全部样本或不同分组中的基础统计量
+#
+# profile      : 行为 feature、列为 sample 的丰度表
+# sample_meta  : 样本分组信息表
+# by_group     : 是否按样本分组计算
+# sample_col   : 样本 ID 列名
+# group_col    : 样本分组列名
+# min_abundance: 检出阈值，丰度大于该值视为存在
+# base         : 检出率缩放基数，1 为比例，100 为百分比
+#
+# 统计指标包括 mean、sd、median 和 prevalence。
+# mean、sd 和 median 计算时忽略 NA。
+# prevalence 将缺失丰度视为未检出，分母为全部有效分组样本数。
+# 分组统计时，在各统计指标前添加 group 名称。
+
+#' @title Summarize Feature Abundance Statistics
+#' @description Calculate mean, standard deviation, median, and
+#'   detection prevalence across all samples or within sample groups.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param sample_meta Optional sample metadata table.
+#' @param by_group Whether to calculate statistics within sample groups.
+#' @param sample_col Column containing sample identifiers.
+#' @param group_col Column containing sample groups.
+#' @param min_abundance Abundance threshold above which a feature is detected.
+#' @param base Scaling constant for prevalence proportions.
+#' @return A feature-level data frame containing abundance statistics
+#'   and prevalence, optionally with group-prefixed column names.
 #' @export
-profile_statistics <- function(profile, sample_meta = NULL, by_group = TRUE,
-                               sample_col = "sample", group_col = "group",
-                               min_abundance = 0, base = 100) {
-  group <- sample_meta
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- as.matrix(profile)
-  suppressWarnings(storage.mode(profile) <- "numeric")
 
-  ## 不分组统计
+profile_statistics <- function(
+    profile, sample_meta = NULL, by_group = TRUE,
+    sample_col = "sample", group_col = "group",
+    min_abundance = 0, base = 100
+) {
+  # 1. Prepare profile
+  profile <- .check_profile(profile)
+  
+  # 2. Calculate statistics across all samples
   if (isFALSE(by_group)) {
-    out <- data.frame(
+    return(data.frame(
       name = rownames(profile),
       mean = rowMeans(profile, na.rm = TRUE),
       sd = apply(profile, 1, stats::sd, na.rm = TRUE),
       median = apply(profile, 1, stats::median, na.rm = TRUE),
-      prevalence = rowSums(profile > min_abundance, na.rm = TRUE) / ncol(profile) * base,
-      check.names = FALSE
-    )
-
-    return(out)
-  }
-
-  ## 分组统计
-  if (is.null(group)) {
-    stop("if by_group = TRUE, group should be provided.")
-  }
-
-  group <- data.frame(group, check.names = FALSE)
-
-  if (!all(c(sample_col, group_col) %in% colnames(group))) {
-    stop("group should contain columns: ", sample_col, " | ", group_col)
-  }
-
-  sample_use <- intersect(colnames(profile), group[[sample_col]])
-
-  if (length(sample_use) == 0) {
-    stop("No matched samples between profile and group table.")
-  }
-
-  profile <- profile[, sample_use, drop = FALSE]
-  group_vec <- group[[group_col]][match(sample_use, group[[sample_col]])]
-  group_level <- unique(group_vec)
-
-  out <- purrr::map_dfc(group_level, \(x) {
-    group_profile_mat <- profile[, group_vec == x, drop = FALSE]
-
-    data.frame(
-      mean = rowMeans(group_profile_mat, na.rm = TRUE),
-      sd = apply(group_profile_mat, 1, stats::sd, na.rm = TRUE),
-      median = apply(group_profile_mat, 1, stats::median, na.rm = TRUE),
       prevalence = rowSums(
-        group_profile_mat > min_abundance,
-        na.rm = TRUE
-      ) / ncol(group_profile_mat) * base,
+        profile > min_abundance, na.rm = TRUE
+      ) / ncol(profile) * base,
+      check.names = FALSE
+    ))
+  }
+  
+  # 3. Align profile and sample metadata
+  if (is.null(sample_meta)) {
+    stop("sample_meta is required when by_group = TRUE.")
+  }
+  
+  aligned <- .align_profile_meta(profile, sample_meta, sample_col)
+  
+  profile <- as.matrix(aligned$profile)
+  sample_meta <- aligned$sample_meta
+  
+  .check_columns(sample_meta, group_col, object = "sample_meta")
+  
+  # 排除缺失分组标签的样本
+  keep <- !is.na(sample_meta[[group_col]])
+  profile <- profile[, keep, drop = FALSE]
+  
+  group_vec <- as.character(sample_meta[[group_col]][keep])
+  group_level <- unique(group_vec)
+  
+  # 4. Calculate statistics within each group
+  result <- purrr::map_dfc(group_level, \(x) {
+    group_profile <- profile[, group_vec == x, drop = FALSE]
+    data.frame(
+      mean = rowMeans(group_profile, na.rm = TRUE),
+      sd = apply(group_profile, 1, stats::sd, na.rm = TRUE),
+      median = apply(group_profile, 1, stats::median, na.rm = TRUE),
+      prevalence = rowSums(
+        group_profile > min_abundance, na.rm = TRUE
+      ) / ncol(group_profile) * base,
       check.names = FALSE
     ) |>
-      dplyr::rename_with(~ paste0(x, "_", .x))
+      dplyr::rename_with(\(name) paste0(x, "_", name))
   })
-
-  out <- out |>
+  
+  # 5. Format output
+  result <- result |>
     tibble::add_column(name = rownames(profile), .before = 1) |>
     data.frame(check.names = FALSE)
-
-  return(out)
+  
+  return(result)
 }
 
-#### profile_aggregate ####
-# 按行特征的注释信息进行 profile 汇总
-# profile: 行为 feature，列为 sample 的丰度表
-# metadata: feature 注释表；默认第 1 列为 feature，第 2 列为 group
-# feature_col: metadata 中用于匹配 profile 行名的列，默认第 1 列
-# group_col: metadata 中用于汇总分类的列，默认第 2 列，可以是多列
-# method: 汇总方法，可选 sum / mean / median，也可以输入自定义函数
-# unknown: 未注释或空分组的填充值
-# remove_unknown: 是否删除 unknown 分组的 feature
-#' Profile Aggregate utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param feature_meta A feature metadata table containing feature identifiers
-#'   and one or more annotation columns used for aggregation.
-#' @param feature_col Name of the feature-identifier column.
-#' @param group_col Name of the grouping column.
-#' @param method Analysis or summary method; supported values are shown in the usage.
-#' @param unknown Label assigned to unknown or unclassified taxonomy entries.
-#' @param remove_unknown Whether to discard unknown or unclassified entries.
-#' @param unknown_pattern Regular expression identifying unknown or unclassified annotations.
-#' @param sep Field separator used when reading or writing a text file.
-#' @return A profile aggregated by the selected metadata columns.
+
+#### profile_aggregate 20261128 ####
+
+# 根据 feature 注释信息汇总丰度表
+#
+# profile        : 行为 feature、列为 sample 的丰度表
+# feature_meta   : feature 注释表
+# feature_col    : feature ID 列；NULL 使用注释表第 1 列
+# group_col      : 汇总分组列；NULL 使用注释表第 2 列，可指定多列
+# method         : 汇总方法，sum、mean、median 或自定义函数
+# unknown        : 缺失或未知注释的填充值
+# remove_unknown : 是否删除未知或未分类的 feature
+# unknown_pattern: 匹配未知分类的正则表达式
+# sep            : 多个分组列合并为行名时使用的分隔符
+#
+# 根据 profile 行名匹配 feature_meta 中的注释。
+# 支持使用列名或列号指定 feature_col 和 group_col。
+# 将具有相同注释的 feature 按指定方法汇总。
+# 返回行为注释分组、列为 sample 的丰度表。
+
+#' @title Aggregate a Feature Profile by Metadata
+#' @description Aggregate feature abundances according to one or more
+#'   metadata annotations using a specified summary function.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param feature_meta A feature metadata table containing identifiers
+#'   and annotation columns.
+#' @param feature_col Feature identifier column, specified by name or index.
+#'   NULL uses the first column.
+#' @param group_col Annotation columns used for aggregation, specified
+#'   by names or indices. NULL uses the second column.
+#' @param method Aggregation method: "sum", "mean", "median",
+#'   or a custom summary function.
+#' @param unknown Label assigned to missing annotations.
+#' @param remove_unknown Whether to exclude unknown or unclassified features.
+#' @param unknown_pattern Regular expression identifying unknown annotations.
+#' @param sep Separator used to combine multiple annotation columns.
+#' @return A feature-by-sample data frame aggregated by metadata annotations.
 #' @export
+
 profile_aggregate <- function(
   profile, feature_meta, feature_col = NULL, group_col = NULL,
   method = c("sum", "mean", "median"), unknown = "unknown",
-  remove_unknown = FALSE, unknown_pattern = "unknown|unclassified|unassigned",
-  sep = "|"
+  remove_unknown = FALSE,  
+  unknown_pattern = "unknown|unclassified|unassigned", sep = "|"
 ) {
-  metadata <- feature_meta
-  profile <- data.frame(profile, check.names = FALSE) |>
+  # 1. Prepare profile and feature metadata
+  profile <- .check_profile(profile) |>
+    data.frame(check.names = FALSE) |>
     tibble::rownames_to_column(".feature")
-
-  metadata <- data.frame(metadata, check.names = FALSE)
-
-  if (ncol(metadata) < 2) {
-    stop("metadata should contain at least two columns: feature and group.")
+  
+  feature_meta <- data.frame(feature_meta, check.names = FALSE)
+  
+  if (ncol(feature_meta) < 2L) {
+    stop("feature_meta must contain at least two columns.")
   }
-
-  ## 默认 metadata 第 1 列是 feature，第 2 列是 group
-  if (is.null(feature_col)) feature_col <- colnames(metadata)[1]
-  if (is.null(group_col)) group_col <- colnames(metadata)[2]
-
-  ## 支持用列号指定
-  if (is.numeric(feature_col)) feature_col <- colnames(metadata)[feature_col]
-  if (is.numeric(group_col)) group_col <- colnames(metadata)[group_col]
-
-  if (!feature_col %in% colnames(metadata)) {
-    stop("feature_col not found in metadata: ", feature_col)
-  }
-
-  if (!all(group_col %in% colnames(metadata))) {
-    stop(
-      "group_col not found in metadata: ",
-      paste(setdiff(group_col, colnames(metadata)), collapse = ", ")
-    )
-  }
-
+  
+  # 默认第 1 列为 feature ID，第 2 列为汇总分组
+  if (is.null(feature_col)) feature_col <- colnames(feature_meta)[1]
+  if (is.null(group_col)) group_col <- colnames(feature_meta)[2]
+  
+  # 支持使用列号指定注释列
+  if (is.numeric(feature_col)) feature_col <- colnames(feature_meta)[feature_col]
+  if (is.numeric(group_col)) group_col <- colnames(feature_meta)[group_col]
+  
+  .check_columns(
+    feature_meta, c(feature_col, group_col), object = "feature_meta"
+  )
+  
   sample_cols <- setdiff(colnames(profile), ".feature")
-
-  if (is.function(method)) {
-    fun <- \(x) method(x, na.rm = TRUE)
+  
+  # 2. Prepare summary method
+  stat_fun <- if (is.function(method)) {
+    method
   } else {
-    method <- match.arg(method)
-    fun <- switch(method,
-      sum = \(x) sum(x, na.rm = TRUE),
-      mean = \(x) mean(x, na.rm = TRUE),
-      median = \(x) stats::median(x, na.rm = TRUE)
-    )
+    match.fun(match.arg(method))
   }
-
-  ## 匹配注释
+  
+  # 3. Match feature annotations
   data <- profile |>
     dplyr::left_join(
-      dplyr::select(metadata, dplyr::all_of(c(feature_col, group_col))),
+      dplyr::select(feature_meta, dplyr::all_of(c(feature_col, group_col))),
       by = c(".feature" = feature_col)
     ) |>
     dplyr::mutate(
-      dplyr::across(dplyr::all_of(sample_cols), as.numeric),
       dplyr::across(
-        dplyr::all_of(group_col),
-        \(x) {
+        dplyr::all_of(group_col), \(x) {
           x <- as.character(x)
           x[is.na(x) | x == ""] <- unknown
           x
         }
       )
     )
-
-  ## 删除 unknown / unclassified 等未明确注释的 feature
-  ## 多列 group_col 时，只要任意一列匹配 unknown_pattern 就删除
+  
+  # 4. Remove unknown annotations
+  # 多列分组时，任意一列匹配 unknown_pattern 即删除
   if (isTRUE(remove_unknown)) {
     data <- data |>
       dplyr::filter(
@@ -939,159 +1074,167 @@ profile_aggregate <- function(
         )
       )
   }
-
-  if (nrow(data) == 0) {
+  
+  if (nrow(data) == 0L) {
     warning("No features remained after filtering metadata.")
     return(data.frame())
   }
-
-  out <- data |>
-    dplyr::select(dplyr::all_of(c(group_col, sample_cols))) |>
+  
+  # 5. Aggregate feature abundances
+  result <- data |>
     dplyr::group_by(dplyr::across(dplyr::all_of(group_col))) |>
     dplyr::summarise(
-      dplyr::across(dplyr::all_of(sample_cols), fun),
+      dplyr::across(
+        dplyr::all_of(sample_cols), \(x) stat_fun(x, na.rm = TRUE)
+      ),
       .groups = "drop"
     )
-
-  if (length(group_col) == 1) {
-    group_name <- out[[group_col]]
+  
+  # 6. Construct output row names
+  # 多列分组时，使用 sep 拼接各列注释
+  group_name <- if (length(group_col) == 1L) {
+    result[[group_col]]
   } else {
-    group_name <- apply(out[, group_col, drop = FALSE], 1, paste, collapse = sep)
+    apply(result[, group_col, drop = FALSE], 1, paste, collapse = sep)
   }
-
-  out <- out |>
+  
+  result <- result |>
     dplyr::select(-dplyr::all_of(group_col)) |>
     data.frame(check.names = FALSE)
-
-  rownames(out) <- group_name
-
-  out <- out[
-    rowSums(out, na.rm = TRUE) != 0,
-    colSums(out, na.rm = TRUE) != 0,
+  
+  rownames(result) <- group_name
+  
+  # 7. Remove zero-abundance features and samples
+  result <- result[
+    rowSums(result, na.rm = TRUE) != 0,
+    colSums(result, na.rm = TRUE) != 0,
     drop = FALSE
   ]
-
-  return(out)
+  
+  return(result)
 }
 
-#### profile_remove_zero_var ####
-# 删除丰度表中在所有样本间无变异的 feature
-# profile: 行为 feature、列为 sample 的丰度表或数值矩阵
-# 判定方法: 按行计算标准差，仅保留标准差有限且大于 0 的 feature
-# NA处理: 计算标准差时忽略 NA；全为 NA 或有效值不足的 feature 将被删除
-# 返回值: 删除零方差及无法计算方差的 feature 后的丰度表
-#' Profile Remove Zero Var utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @return A feature-by-sample data frame with zero-variance features removed.
+
+#### profile_remove_zero_var 20261128 ####
+
+# 删除在全部样本间没有变异的 feature
+#
+# profile: 行为 feature、列为 sample 的丰度表
+#
+# 按 feature（行）计算标准差，计算时忽略 NA。
+# 仅保留标准差有限且大于 0 的 feature。
+# 全 NA 或有效值不足的 feature 同样被删除。
+# 保留输入数据的原始类型。
+
+#' @title Remove Zero-Variance Features
+#' @description Remove features with zero or undefined standard
+#'   deviation across samples.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @return A filtered profile of the same type as the input,
+#'   retaining features with positive and finite standard deviation.
 #' @export
+
 profile_remove_zero_var <- function(profile) {
+  # 按 feature 计算标准差，并删除零方差及无法计算方差的 feature
   row_sd <- apply(profile, 1, stats::sd, na.rm = TRUE)
   keep <- is.finite(row_sd) & row_sd > 0
-  profile[keep, , drop = FALSE]
+  
+  return(profile[keep, , drop = FALSE])
 }
 
 
-#### aggregate_df ####
+#### aggregate_df 20261128 ####
 
-#' Aggregate numeric features by sample metadata
-#'
+# 根据样本 metadata 汇总普通数值数据框
+#
+# df         : 行为 sample、列为 feature 的数据框
+# sample_meta: 样本注释表
+# join_by    : df 与 sample_meta 的匹配列，可指定多列
+# group_cols : 用于分组汇总的 metadata 列，可指定多列
+# value_cols : 需要汇总的数值列；NULL 自动选择数值列
+# method     : 汇总方法，mean、median 或 sum
+#
+# 根据 join_by 将 df 与 sample_meta 进行匹配。
+# 按 group_cols 对指定数值列进行汇总。
+# 匹配键和分组列不参与数值汇总。
+# 计算时忽略 NA，整组全部为 NA 时保留 NA。
+# 返回每个分组一行的汇总结果。
+
+#' @title Aggregate Numeric Features by Sample Metadata
+#' @description Join numeric feature data with sample metadata
+#'   and aggregate selected features by one or more grouping columns.
 #' @param df A data frame with samples in rows and numeric features in columns.
-#' @param sample_meta A sample metadata table containing matching keys and
-#'   grouping columns.
-#' @param join_by Character vector naming columns used to match `df` and
-#'   `sample_meta`.
-#' @param group_cols Character vector naming metadata columns used to group
-#'   samples before aggregation.
-#' @param value_cols Optional character vector naming numeric feature columns
-#'   to aggregate. `NULL` selects all numeric columns in `df` except matching
-#'   keys and grouping columns.
-#' @param method Aggregation method: `"mean"`, `"median"`, or `"sum"`.
-#'
-#' @return A data frame containing one row per metadata group and the
-#'   aggregated numeric features.
-#'
+#' @param sample_meta A sample metadata table containing matching keys
+#'   and grouping columns.
+#' @param join_by Character vector of matching columns.
+#' @param group_cols Character vector of metadata grouping columns.
+#' @param value_cols Optional numeric feature columns to aggregate.
+#'   NULL selects all numeric columns except matching keys and grouping columns.
+#' @param method Aggregation method: "mean", "median", or "sum".
+#' @return A data frame containing one row per metadata group
+#'   and the aggregated numeric features.
 #' @export
+
 aggregate_df <- function(
-  df, sample_meta, join_by = "sample", group_cols = "group",
-  value_cols = NULL, method = c("mean", "median", "sum")
+    df, sample_meta, join_by = "sample", group_cols = "group",
+    value_cols = NULL, method = c("mean", "median", "sum")
 ) {
-  method <- match.arg(method)
-
-  # 1. Check input
-  if (!all(join_by %in% names(df))) {
-    stop("join_by columns were not found in df.")
-  }
-
-  if (!all(c(join_by, group_cols) %in% names(sample_meta))) {
-    stop("Required columns were not found in sample_meta.")
-  }
-
-  # Metadata 中匹配键必须唯一，避免 join 后意外重复样本
+  # 1. Prepare data and summary method
+  stat_fun <- match.fun(match.arg(method))
+  
+  .check_columns(df, join_by, object = "df")
+  .check_columns(sample_meta, c(join_by, group_cols), object = "sample_meta")
+  
+  # metadata 中匹配键必须唯一，避免 join 后重复计算样本
   if (anyDuplicated(sample_meta[join_by])) {
     stop("Duplicated join keys were found in sample_meta.")
   }
-
+  
   # 2. Select numeric features
-  # 默认汇总 df 中的所有数值列，排除匹配键和分组列
+  # 默认选择所有数值列，排除匹配键和分组列
   if (is.null(value_cols)) {
     value_cols <- names(df)[vapply(df, is.numeric, logical(1))]
   }
-
+  
   value_cols <- setdiff(value_cols, c(join_by, group_cols))
-
-  if (length(value_cols) == 0) {
+  
+  if (length(value_cols) == 0L) {
     stop("No numeric feature columns were selected.")
   }
-
-  if (!all(value_cols %in% names(df))) {
-    stop("Some value_cols were not found in df.")
-  }
-
+  
+  .check_columns(df, value_cols, object = "df")
+  
   if (!all(vapply(df[value_cols], is.numeric, logical(1)))) {
     stop("All value_cols must be numeric.")
   }
-
+  
   # 3. Match sample metadata
-  # 检查 df 中的样本能否全部匹配到 metadata
+  # 要求 df 中的样本均能匹配到 sample_meta
   unmatched <- dplyr::anti_join(
     df[join_by], sample_meta[join_by], by = join_by
   )
-
-  if (nrow(unmatched) > 0) {
+  
+  if (nrow(unmatched) > 0L) {
     stop("Some samples in df were not found in sample_meta.")
   }
-
-  # 只保留匹配键和需要的分组信息，避免引入无关 metadata
+  
+  # 仅保留需要的匹配键、分组列和数值列
   meta <- sample_meta[, unique(c(join_by, group_cols)), drop = FALSE]
-
+  
   df <- df[, unique(c(join_by, value_cols)), drop = FALSE] |>
     dplyr::left_join(meta, by = join_by)
-
-  # 4. Aggregate
-  fun <- switch(
-    method,
-    mean = base::mean,
-    median = stats::median,
-    sum = base::sum
-  )
-
+  
+  # 4. Aggregate numeric features
   df |>
-    dplyr::group_by(
-      dplyr::across(dplyr::all_of(group_cols))
-    ) |>
+    dplyr::group_by(dplyr::across(dplyr::all_of(group_cols))) |>
     dplyr::summarise(
       dplyr::across(
-        dplyr::all_of(value_cols),
-        \(x) {
-          # 整组都是 NA 时返回 NA，避免 mean() 得到 NaN，
-          # 或 sum(..., na.rm = TRUE) 将全缺失误认为 0
-          if (all(is.na(x))) {
+        dplyr::all_of(value_cols), \(x) {
+          # 整组均为 NA 时保留 NA，避免将全缺失误认为 0
+          if (all(is.na(x))) { 
             NA_real_
           } else {
-            fun(x, na.rm = TRUE)
+            stat_fun(x, na.rm = TRUE)
           }
         }
       ),

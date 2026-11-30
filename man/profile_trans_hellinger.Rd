@@ -2,7 +2,7 @@
 % Please edit documentation in R/profile-process.R
 \name{profile_trans_hellinger}
 \alias{profile_trans_hellinger}
-\title{Profile Trans Hellinger utility}
+\title{Hellinger transformation of a feature profile}
 \usage{
 profile_trans_hellinger(profile, digits = NULL)
 }
@@ -15,5 +15,6 @@ profile_trans_hellinger(profile, digits = NULL)
 A feature-by-sample Hellinger-transformed data frame.
 }
 \description{
-Profile Trans Hellinger utility
+Applies a sample-wise Hellinger transformation to a feature-by-sample
+abundance profile.
 }

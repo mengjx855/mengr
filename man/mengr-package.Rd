@@ -15,6 +15,14 @@ The package generally represents abundance profiles as feature-by-sample
 tables. Functions that combine a profile with sample information use
 \code{sample_meta}, \code{sample_col}, and \code{group_col} consistently.
 }
+\seealso{
+Useful links:
+\itemize{
+  \item \url{https://github.com/mengjx855/mengr}
+  \item Report bugs at \url{https://github.com/mengjx855/mengr/issues}
+}
+
+}
 \author{
 Jin-Xin Meng \email{jinxmeng@zju.edu.cn}
 }

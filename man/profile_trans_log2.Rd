@@ -2,7 +2,7 @@
 % Please edit documentation in R/profile-process.R
 \name{profile_trans_log2}
 \alias{profile_trans_log2}
-\title{Profile Trans Log2 utility}
+\title{Log2 transformation of a feature profile}
 \usage{
 profile_trans_log2(
   profile,
@@ -14,9 +14,11 @@ profile_trans_log2(
 \arguments{
 \item{profile}{A feature-by-sample numeric matrix-like object.}
 
-\item{pseudocount}{Positive value used to replace or offset zeros before logarithmic operations.}
+\item{pseudocount}{Positive value used when \code{use_half_minimum = FALSE},
+or when no positive value is available.}
 
-\item{use_half_minimum}{Whether non-positive values are replaced by half the smallest positive value.}
+\item{use_half_minimum}{Whether non-positive and missing values are replaced
+by half of the smallest positive value for each feature.}
 
 \item{digits}{Optional number of decimal digits retained.}
 }
@@ -24,5 +26,7 @@ profile_trans_log2(
 A feature-by-sample data frame after log2 transformation.
 }
 \description{
-Profile Trans Log2 utility
+Applies a feature-wise log2 transformation to a feature-by-sample profile.
+When \code{use_half_minimum = TRUE}, non-positive or missing values are replaced
+by half of the smallest positive value for each feature across samples.
 }

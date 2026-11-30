@@ -1,609 +1,486 @@
-#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20211029, 20260923 ####
+#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20211029, 20261129 ####
 
-# 20230101: update function 'calcu_alpha()'.
+# 20230101: update function 'calc_alpha()'.
 # 20231204: update function 'check_file_name()' was deprecated.
-# 20240304: fix some bug
-# 20250404: 修改函数的某些参数名称，plot_alpha() 函数中 添加 add_ref_line 参数
-# 20260527: update function.
 # 20260819: add functions about beta-diversity from the plot_PCoA.R script.
-# 20260916: standardize documentation and rename internal data-frame variables to the `*_df` style without changing returned component names.
-# 20260923: clarify metadata argument names and remove Chinese text from Roxygen documentation.
+# 20260916: standardize documentation and rename internal data-frame variables
+#           to the `*_df` style without changing returned component names.
+# 20261128: standardize function headers, internal utilities, and code formatting.
+# 20261129: standardize function names, refine diversity statistics,
+#           reuse internal utilities, and support theme customization.
 
+#### calc_alpha 20261128 ####
 
+# 计算样本的 alpha diversity
+#
+# profile  : 行为 feature、列为 sample 的丰度表
+# method   : alpha diversity 计算方法
+#            richness / observed / chao1 / ace / shannon /
+#            simpson / pielou / gc / pd
+# tree     : 系统发育树，method = "pd" 时需要
+# base     : Shannon 和 Pielou 指数的对数底数，默认自然对数
+# value_col: 输出 alpha diversity 指标的列名
+#
+# richness 和 observed 均表示实际检出的 feature 数量。
+# Chao1、ACE 和 Good's coverage 要求输入原始非负整数计数。
+# Faith's PD 根据系统发育树计算，不包含到树根的距离。
+# 返回包含 sample 和 alpha diversity 指标的两列数据框。
 
-#### calcu_alpha ####
-# 计算 alpha diversity
-# profile: 行为 feature，列为 sample 的丰度表
-# method: richness / observed / chao1 / ace / shannon / simpson / pielou / gc / pd
-# tree: method = 'pd' 时需要的系统发育树
-# base: shannon 和 pielou 的对数底数
-# value_col: 输出 alpha 指标列名
-
-#' Calcu Alpha utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param method Analysis or summary method; supported values are shown in the usage.
-#' @param tree Phylogenetic tree required for UniFrac distances.
-#' @param base Scaling constant used for relative-abundance output.
-#' @param value_col Name of the `value_col` input column.
-#' @return A sample-level data frame containing the requested alpha-diversity indices.
+#' @title Calculate Alpha Diversity
+#' @description Calculate taxonomic or phylogenetic alpha-diversity
+#'   indices for individual samples from a feature abundance profile.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#'   Raw integer counts are required for Chao1, ACE, and Good's coverage.
+#' @param method Alpha-diversity index: "richness", "observed",
+#'   "chao1", "ace", "shannon", "simpson", "pielou", "gc", or "pd".
+#' @param tree A phylogenetic tree of class `phylo`, required when
+#'   method = "pd".
+#' @param base Logarithm base used for Shannon diversity and
+#'   Pielou's evenness.
+#' @param value_col Name of the output column containing diversity values.
+#' @return A data frame containing sample identifiers and the requested
+#'   alpha-diversity values.
 #' @export
-calcu_alpha <- function(
-  profile, method = c(
-    "richness", "observed", "chao1", "ace",
-    "shannon", "simpson", "pielou", "gc", "pd"
-  ),
-  tree = NULL, base = exp(1), value_col = "value"
+
+calc_alpha <- function(
+  profile, tree = NULL, base = exp(1), value_col = "value",
+    method = c(
+      "richness", "observed", "chao1", "ace", 
+      "shannon", "simpson", "pielou", "gc", "pd"
+    )
 ) {
+  # 1. Prepare profile
   method <- match.arg(method)
-
-  profile <- data.frame(profile, check.names = FALSE)
-  profile <- as.matrix(profile)
-  suppressWarnings(storage.mode(profile) <- "numeric")
-
-  ## vegan / picante 默认行为 sample，列为 feature
-  profile <- t(profile)
-
-  if (method == "richness") {
-    result <- rowSums(profile > 0, na.rm = TRUE)
-  } else if (method == "observed") {
-    result <- vegan::estimateR(ceiling(profile))[1, ]
-  } else if (method == "chao1") {
-    result <- vegan::estimateR(ceiling(profile))[2, ]
-  } else if (method == "ace") {
-    result <- vegan::estimateR(ceiling(profile))[4, ]
-  } else if (method == "shannon") {
-    result <- vegan::diversity(profile, index = "shannon", base = base)
-  } else if (method == "simpson") {
-    result <- vegan::diversity(profile, index = "simpson")
-  } else if (method == "pielou") {
-    observed <- vegan::estimateR(ceiling(profile))[1, ]
-    shannon <- vegan::diversity(profile, index = "shannon", base = base)
-    result <- shannon / log(observed, base = base)
-    result[!is.finite(result)] <- NA_real_
-  } else if (method == "gc") {
-    result <- 1 - rowSums(profile == 1, na.rm = TRUE) / rowSums(profile, na.rm = TRUE)
-    result[!is.finite(result)] <- NA_real_
-  } else if (method == "pd") {
-    if (is.null(tree)) {
-      stop("tree should be provided when method = 'pd'.")
-    }
-
-    pd <- picante::pd(profile, tree, include.root = FALSE)
-    result <- pd[, 1]
-    names(result) <- rownames(pd)
+  
+  # vegan / picante 使用 sample × feature 的矩阵结构
+  profile <- .check_profile(profile) |> t()
+  
+  if (any(profile < 0, na.rm = TRUE)) {
+    stop("Alpha diversity requires non-negative abundances.")
   }
-
+  
+  # Chao1、ACE 和 Good's coverage 要求原始整数计数
+  if (method %in% c("chao1", "ace", "gc")) {
+    if (any(profile != floor(profile), na.rm = TRUE)) {
+      stop("Chao1, ACE, and Good's coverage require integer counts.")
+    }
+  }
+  
+  # 2. Calculate alpha diversity
+  result <- switch(
+    method,
+    richness = rowSums(profile > 0, na.rm = TRUE),
+    observed = rowSums(profile > 0, na.rm = TRUE),
+    chao1 = vegan::estimateR(profile)["S.chao1", ],
+    ace = vegan::estimateR(profile)["S.ACE", ],
+    shannon = vegan::diversity(profile, index = "shannon", base = base),
+    simpson = vegan::diversity(profile, index = "simpson"),
+    pielou = {
+      observed <- rowSums(profile > 0, na.rm = TRUE)
+      shannon <- vegan::diversity(profile, index = "shannon", base = base)
+      shannon / log(observed, base = base)
+    },
+    gc = {
+      # Good's coverage = 1 - singleton 数量 / 总丰度
+      1 - rowSums(profile == 1, na.rm = TRUE) /
+        rowSums(profile, na.rm = TRUE)
+    },
+    pd = {
+      if (is.null(tree)) stop("tree must be provided when method = 'pd'.")
+      picante::pd(profile, tree, include.root = FALSE)$PD
+    }
+  )
+  
+  # 3. Format output
+  # 无法计算的指标统一设为 NA
+  result[!is.finite(result)] <- NA_real_
+  
   data <- data.frame(
-    sample = names(result),
+    sample = rownames(profile),
     value = as.numeric(result),
     row.names = NULL,
     check.names = FALSE
   )
-
+  
   colnames(data)[2] <- value_col
-
+  
   return(data)
 }
 
-#### plot_alpha ####
-# 绘制 alpha diversity 箱线图
-# data: alpha diversity 结果表，默认包含 sample / value
-# group: 样本分组表，默认包含 sample / group
-# sample_col: 样本列名
-# value_col: alpha 指标列名
-# group_col: 分组列名
-# group_level: 指定分组顺序
-# group_color: 指定分组颜色
-# sort_value: NULL / asc / desc，是否按组内 median 排序
-# add_ref_line: 指定某一组的 median 作为参考虚线
-# show_diff: 是否显示组间差异
-# method: wilcox / t.test / anova 等，传给 calcu_diff/stat_compare_means
 
-#' Plot Alpha utility
-#'
-#'
-#'
-#' @param data An input data frame or compatible object.
-#' @param sample_meta A sample metadata table containing sample and group columns.
-#' @param sample_col Name of the sample-identifier column.
-#' @param value_col Name of the `value_col` input column.
-#' @param group_col Name of the grouping column.
-#' @param group_level Optional order of group levels.
-#' @param group_color Optional colors aligned to `group_level`.
-#' @param xlab Optional x-axis label.
-#' @param ylab Optional y-axis label.
-#' @param title Optional plot or result title.
-#' @param aspect_ratio Panel aspect ratio passed to `ggplot2::theme()`.
-#' @param show_grid Whether to draw panel grid lines.
-#' @param show_jitter Whether to overlay jittered sample points.
-#' @param rotate_x_text Whether to rotate x-axis text by 45 degrees.
-#' @param coord_flip Whether to exchange the x and y axes with `ggplot2::coord_flip()`.
-#' @param show_diff Whether to add pairwise significance comparisons.
-#' @param method Analysis or summary method; supported values are shown in the usage.
-#' @param sort_value Optional ascending or descending ordering of plotted values.
-#' @param add_ref_line Whether to draw the reference line specified by `ref_line`.
-#' @param ... Additional arguments passed to the boxplot layer or significance test.
-#' @return A ggplot-compatible plot object; computed data or fitted objects are retained as attributes when applicable.
-#' @export
-plot_alpha <- function(
-  data, sample_meta, sample_col = "sample", value_col = "value",
-  group_col = "group", group_level = NULL, group_color = NULL,
-  xlab = "", ylab = "", title = "", aspect_ratio = 1, show_grid = TRUE,
-  show_jitter = TRUE, rotate_x_text = FALSE, coord_flip = FALSE,
-  show_diff = TRUE, method = c("wilcox", "t"), sort_value = NULL,
-  add_ref_line = NULL, ...
-) {
-  group <- sample_meta
-  method <- match.arg(method)
+#### calc_distance 20261129 ####
 
-  data <- data.frame(data, check.names = FALSE)
-  group <- data.frame(group, check.names = FALSE)
-
-  if (!all(c(sample_col, value_col) %in% colnames(data))) {
-    stop("data should contain columns: ", sample_col, " | ", value_col)
-  }
-
-  if (!all(c(sample_col, group_col) %in% colnames(group))) {
-    stop("group should contain columns: ", sample_col, " | ", group_col)
-  }
-
-  data <- data |>
-    dplyr::select(
-      sample = dplyr::all_of(sample_col),
-      value = dplyr::all_of(value_col)
-    ) |>
-    dplyr::mutate(value = as.numeric(value))
-
-  group <- group |>
-    dplyr::select(
-      sample = dplyr::all_of(sample_col),
-      group = dplyr::all_of(group_col)
-    )
-
-  plot_df <- dplyr::left_join(data, group, by = "sample") |>
-    dplyr::filter(!is.na(group), is.finite(value))
-
-  if (nrow(plot_df) == 0) {
-    stop("No matched samples between data and group.")
-  }
-
-  if (is.null(group_level)) {
-    group_level <- unique(plot_df$group)
-  }
-
-  group_level <- group_level[group_level %in% unique(plot_df$group)]
-
-  if (length(group_level) == 0) {
-    stop("No valid group remained for plotting.")
-  }
-
-  if (!is.null(sort_value)) {
-    if (!sort_value %in% c("asc", "desc")) {
-      message("sort_value should be 'asc', 'desc' or NULL.")
-      sort_value <- NULL
-    }
-
-    if (sort_value == "asc") {
-      group_level <- stats::aggregate(value ~ group, plot_df, median) |>
-        dplyr::arrange(value) |>
-        dplyr::pull(group) |>
-        as.character()
-    }
-
-    if (sort_value == "desc") {
-      group_level <- stats::aggregate(value ~ group, plot_df, median) |>
-        dplyr::arrange(dplyr::desc(value)) |>
-        dplyr::pull(group) |>
-        as.character()
-    }
-  }
-
-  if (!is.null(add_ref_line) && !add_ref_line %in% group_level) {
-    message("add_ref_line not existing.")
-    add_ref_line <- NULL
-  }
-
-  group_color <- .resolve_group_colors(group_level, group_color)
-
-  plot_df <- plot_df |>
-    dplyr::mutate(group = factor(group, levels = group_level))
-
-  p <- ggplot2::ggplot(plot_df, ggplot2::aes(group, value, fill = group)) +
-    ggplot2::geom_boxplot(
-      width = .618, linewidth = .4,
-      outlier.shape = NA, show.legend = FALSE, ...
-    ) +
-    ggplot2::scale_fill_manual(values = group_color, drop = FALSE) +
-    ggplot2::labs(x = xlab, y = ylab, title = title) +
-    ggpubr::theme_pubr() +
-    ggplot2::theme(
-      aspect.ratio = aspect_ratio,
-      axis.ticks.length = grid::unit(2, "mm"),
-      axis.ticks = ggplot2::element_line(linewidth = .4, color = "black"),
-      plot.title = ggplot2::element_text(hjust = .5, size = 12, face = "bold")
-    )
-
-  if (!is.null(add_ref_line)) {
-    ref_value <- stats::median(
-      plot_df$value[plot_df$group == add_ref_line],
-      na.rm = TRUE
-    )
-
-    p <- p +
-      ggplot2::geom_hline(
-        yintercept = ref_value,
-        linetype = "dashed",
-        linewidth = .4,
-        color = "#000000"
-      )
-  }
-
-  if (isTRUE(show_jitter)) {
-    p <- p +
-      ggplot2::geom_jitter(
-        ggplot2::aes(color = group),
-        size = .7, width = .2,
-        show.legend = FALSE
-      ) +
-      ggplot2::scale_color_manual(values = group_color, drop = FALSE)
-  }
-
-  if (isTRUE(show_diff)) {
-    diff <- calcu_diff(
-      data = plot_df,
-      formula = value ~ group,
-      method = method
-    )
-
-    comparisons <- diff |>
-      dplyr::filter(pval < 0.05) |>
-      dplyr::pull(comparison) |>
-      strsplit(split = "_vs_")
-
-    if (length(comparisons) > 0) {
-      plot_method <- dplyr::case_when(
-        method == "wilcox" ~ "wilcox.test",
-        method == "t" ~ "t.test"
-      )
-
-      p <- p +
-        ggsignif::geom_signif(
-          comparisons = comparisons,
-          step_increase = .09, textsize = 2.5, test = plot_method,
-          tip_length = .02, vjust = .1, size = .4, parse = TRUE,
-          map_signif_level = \(p) {
-            p_lab <- ifelse(
-              p < 0.001,
-              scales::scientific(p, digits = 2),
-              sprintf("%.3f", p)
-            )
-            sprintf("italic(p)~'='~'%s'", p_lab)
-          }
-        )
-    }
-  }
-
-  if (isTRUE(show_grid)) {
-    p <- p +
-      ggplot2::theme(
-        panel.grid.major = ggplot2::element_line(color = "grey88", linewidth = .4)
-      )
-  }
-
-  if (isTRUE(rotate_x_text)) {
-    p <- p +
-      ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 90, hjust = 1, vjust = .5))
-  }
-
-  if (isTRUE(coord_flip)) {
-    p <- p + ggplot2::coord_flip()
-  }
-
-  return(p)
-}
-
-#### calcu_distance ####
 # 计算样本间距离
-# profile: 行为 feature，列为 sample 的丰度表
-# dist_method: 距离方法，如 bray / jaccard / euclidean / unifrac
-# tree: dist_method = 'unifrac' 时需要系统发育树
-# weighted: UniFrac 是否加权
-# transform: 计算普通距离前是否转换；NULL 表示不转换
-# remove_empty: 是否删除全 0 feature 和 sample
+#
+# profile     : 行为 feature、列为 sample 的丰度表
+# dist_method : 距离计算方法
+# tree        : 系统发育树，dist_method = "unifrac" 时需要
+# weighted    : 是否计算加权 UniFrac 距离
+# transform   : 计算普通距离前的丰度转换方法
+#               NULL 表示不进行转换
+# remove_empty: 是否删除全零 feature 和 sample
+# ...         : 传递给 vegdist() 或 UniFrac() 的额外参数
+#
+# 普通距离使用 vegan::vegdist() 计算。
+# UniFrac 距离使用 phyloseq::UniFrac() 计算，不进行丰度转换。
+# 返回包含样本间距离的 dist 对象。
 
-#' Calcu Distance utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param dist_method Distance method; available values are validated with `match.arg()`.
-#' @param tree Phylogenetic tree required for UniFrac distances.
-#' @param weighted Whether to calculate weighted rather than unweighted UniFrac.
-#' @param transform Optional transformation applied before analysis.
-#' @param remove_empty Whether to remove samples whose total abundance is zero.
-#' @param ... Additional arguments passed to the selected distance function.
-#' @return A `dist` object containing pairwise sample distances.
+#' @title Calculate Pairwise Sample Distances
+#' @description Calculate ecological or phylogenetic distances
+#'   between samples from a feature abundance profile, with optional
+#'   abundance transformation and empty-feature filtering.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param dist_method Distance calculation method.
+#' @param tree A phylogenetic tree required for UniFrac distances.
+#' @param weighted Whether to calculate weighted UniFrac distances.
+#' @param transform Abundance transformation method passed to
+#'   `vegan::decostand()`. NULL disables transformation.
+#'   Ignored for UniFrac distances.
+#' @param remove_empty Whether to remove all-zero features and samples
+#'   before transformation and empty samples for Bray-Curtis or
+#'   Jaccard distances after transformation.
+#' @param ... Additional arguments passed to `vegan::vegdist()`
+#'   or `phyloseq::UniFrac()`.
+#' @return A dist object containing pairwise sample distances.
 #' @export
-calcu_distance <- function(
-  profile,
-  dist_method = c(
-    "bray", "jaccard", "euclidean", "manhattan", "canberra",
-    "kulczynski", "gower", "altGower", "morisita", "horn",
-    "mountford", "raup", "binomial", "chao", "cao",
-    "mahalanobis", "unifrac"
-  ),
-  tree = NULL, weighted = TRUE,
-  transform = c(
-    "hellinger", "total", "max", "frequency", "normalize",
-    "range", "rank", "rrank", "standardize", "pa",
-    "chi.square", "log", "clr", "rclr", "alr"
-  ),
-  remove_empty = TRUE, ...
+
+calc_distance <- function(
+    profile,
+    dist_method = c(
+      "bray", "jaccard", "euclidean", "manhattan", "canberra",
+      "kulczynski", "gower", "altGower", "morisita", "horn",
+      "mountford", "raup", "binomial", "chao", "cao",
+      "mahalanobis", "unifrac"
+    ),
+    tree = NULL, weighted = TRUE,
+    transform = c(
+      "hellinger", "total", "max", "frequency", "normalize",
+      "range", "rank", "rrank", "standardize", "pa",
+      "chi.square", "log", "clr", "rclr", "alr"
+    ),
+    remove_empty = TRUE, ...
 ) {
-  dist_method <- .match_distance_method(dist_method)
-  transform <- .match_transform_method(transform)
-
-  profile_mat <- as.matrix(.as_profile_df(profile, numeric = TRUE))
-
-  profile_mat[!is.finite(profile_mat)] <- 0
-
-  ## 1. 删除全 0 feature 和 sample
+  # 1. Prepare profile
+  dist_method <- match.arg(dist_method)
+  profile <- .check_profile(profile)
+  
+  # 保留原有缺失丰度处理规则
+  profile[!is.finite(profile)] <- 0
+  
+  # 删除全零 feature 和 sample，避免正负数相互抵消
   if (isTRUE(remove_empty)) {
-    profile_mat <- profile_mat[
-      rowSums(profile_mat, na.rm = TRUE) != 0,
-      colSums(profile_mat, na.rm = TRUE) != 0,
+    profile <- profile[
+      rowSums(profile != 0) > 0,
+      colSums(profile != 0) > 0,
       drop = FALSE
     ]
   }
-
-  if (nrow(profile_mat) == 0) {
+  
+  if (nrow(profile) == 0L) {
     stop("No valid features remained for distance calculation.")
   }
-
-  if (ncol(profile_mat) < 2) {
+  
+  if (ncol(profile) < 2L) {
     stop("Distance calculation requires at least two valid samples.")
   }
-
-  ## 2. UniFrac 距离
+  
+  # 2. Calculate UniFrac distances
   if (dist_method == "unifrac") {
     if (is.null(tree)) {
-      stop("Need phylogenetic tree for UniFrac distance.")
+      stop("tree is required for UniFrac distance.")
     }
-
+    
+    if (any(profile < 0)) {
+      stop("UniFrac distance requires non-negative abundances.")
+    }
+    
     ps <- phyloseq::phyloseq(
-      phyloseq::otu_table(profile_mat, taxa_are_rows = TRUE),
+      phyloseq::otu_table(profile, taxa_are_rows = TRUE),
       phyloseq::phy_tree(tree)
     )
-
-    distance <- phyloseq::UniFrac(
-      ps,
-      weighted = weighted, ...
-    )
+    
+    distance <- phyloseq::UniFrac(ps, weighted = weighted, ...)
+  
   } else {
-    ## 3. 普通距离：转成 sample × feature
-    sample_mat <- t(profile_mat)
-
+    # 3. Transform abundance profile
+    # vegan 使用 sample × feature 的矩阵结构
+    sample_mat <- t(profile)
+    
     if (!is.null(transform)) {
+      transform <- match.arg(transform)
       sample_mat <- vegan::decostand(sample_mat, method = transform)
     }
-
-    sample_mat[!is.finite(sample_mat)] <- 0
-
-    ## 转换后再删一次全 0 sample，避免 jaccard 报 empty rows
-    if (isTRUE(remove_empty)) {
-      sample_mat <- sample_mat[
-        rowSums(sample_mat, na.rm = TRUE) != 0, ,
-        drop = FALSE
-      ]
+    
+    # 转换失败产生的非有限值不再直接替换为 0
+    if (any(!is.finite(sample_mat))) {
+      stop("Non-finite values were generated during profile transformation.")
+    }
+    
+    # 4. Calculate ecological distances
+    if (dist_method %in% c("bray", "jaccard")) {
+      if (any(sample_mat < 0)) {
+        stop("Bray-Curtis and Jaccard distances require non-negative abundances.")
+      }
+      # 仅对需要处理空样本的距离再次进行全零过滤
+      if (isTRUE(remove_empty)) {
+        sample_mat <- sample_mat[rowSums(sample_mat != 0) > 0, , drop = FALSE]
+      }
     }
 
-    if (nrow(sample_mat) < 2) {
+    if (nrow(sample_mat) < 2L) {
       stop("Distance calculation requires at least two valid samples.")
     }
 
     distance <- vegan::vegdist(
-      sample_mat,
-      method = dist_method, na.rm = TRUE, ...
+      sample_mat, method = dist_method, na.rm = TRUE, ...
     )
   }
+
+  # 5. Format output
+  distance <- stats::as.dist(distance)
+
+  if (any(!is.finite(distance))) {
+    stop("Non-finite distances were generated.")
+  }
+
   return(distance)
 }
 
-#### calcu_beta ####
-# 从距离矩阵/vegan dist 对象中提取每个 group 内部样本两两距离
-# distance: dist 对象或距离矩阵
-# metadata: 样本分组信息
-# sample_col: metadata 中样本列名
-# group_col: metadata 中分组列名
-# drop_na_group: 是否删除 group 为 NA 或空字符的样本
 
-#' Calcu Beta utility
-#'
-#'
-#'
-#' @param distance A precomputed distance object; when supplied, it takes precedence over `profile`.
-#' @param sample_meta A sample metadata table containing sample identifiers and
-#'   group assignments.
-#' @param sample_col Name of the sample-identifier column.
-#' @param group_col Name of the grouping column.
-#' @param drop_na_group Whether to remove samples with missing or empty group labels.
-#' @return A data frame of within-group sample pairs and their distances.
+#### calc_beta 20261129 ####
+
+# 提取各分组内部样本之间的两两距离
+#
+# distance   : 已计算的距离矩阵或 dist 对象
+# sample_meta: 样本分组信息表
+# sample_col : 样本 ID 列名
+# group_col  : 样本分组列名
+#
+# NA 和空字符串均作为独立分组处理。
+# 每个分组内部的样本组合仅计算一次，不包含自身比较。
+
+#' @title Calculate Within-Group Beta Diversity
+#' @description Extract pairwise distances between samples
+#'   belonging to the same group. Missing group labels are
+#'   retained as a separate group.
+#' @param distance A precomputed distance matrix or dist object.
+#' @param sample_meta A sample metadata table.
+#' @param sample_col Column containing sample identifiers.
+#' @param group_col Column containing sample groups.
+#' @return A data frame containing sample pairs, their distances,
+#'   and group assignments.
 #' @export
-calcu_beta <- function(
-  distance, sample_meta, sample_col = "sample",
-  group_col = "group", drop_na_group = TRUE
+
+calc_beta <- function(
+    distance, sample_meta, sample_col = "sample", group_col = "group"
 ) {
-  metadata <- sample_meta
+  # 1. Prepare distance and metadata
+  .check_columns(
+    sample_meta, c(sample_col, group_col), object = "sample_meta"
+  )
+  
   dist_mat <- as.matrix(distance)
-
-  metadata <- data.frame(metadata, check.names = FALSE)
-
-  meta <- metadata[, c(sample_col, group_col)]
-  colnames(meta) <- c("sample", "group")
-
-  meta$sample <- as.character(meta$sample)
-  meta$group <- as.character(meta$group)
-
-  ## 只保留距离矩阵中存在的样本
-  meta <- meta[
-    meta$sample %in% rownames(dist_mat) &
-      !is.na(meta$group) &
-      meta$group != "", ,
-    drop = FALSE
-  ]
-
-  group_level <- unique(meta$group)
-
-  beta_list <- list()
-
-  for (g in group_level) {
-    sample_g <- meta$sample[meta$group == g]
-
-    if (length(sample_g) < 2) {
-      next
-    }
-
-    pair_g <- utils::combn(sample_g, 2)
-
-    idx_x <- match(pair_g[1, ], rownames(dist_mat))
-    idx_y <- match(pair_g[2, ], colnames(dist_mat))
-
-    beta_list[[g]] <- data.frame(
-      sample_x = pair_g[1, ],
-      sample_y = pair_g[2, ],
-      value = dist_mat[cbind(idx_x, idx_y)],
+  
+  meta <- sample_meta |>
+    dplyr::transmute(
+      sample = as.character(.data[[sample_col]]),
+      group = as.character(.data[[group_col]])
+    ) |>
+    dplyr::filter(sample %in% rownames(dist_mat))
+  
+  # 2. Extract within-group pairwise distances
+  beta_df <- purrr::map_dfr(unique(meta$group), \(g) {
+    sample_g <- meta$sample[meta$group %in% g]
+    
+    if (length(sample_g) < 2L) return(NULL)
+    
+    pair <- utils::combn(sample_g, 2)
+    
+    data.frame(
+      sample_x = pair[1, ],
+      sample_y = pair[2, ],
+      value = dist_mat[cbind(
+        match(pair[1, ], rownames(dist_mat)),
+        match(pair[2, ], colnames(dist_mat))
+      )],
       group = g,
       check.names = FALSE
     )
-  }
-
-  beta_df <- dplyr::bind_rows(beta_list)
-
-  rownames(beta_df) <- NULL
-
+  })
+  
   return(beta_df)
 }
 
-#### calcu_adjusted_r2 ####
-# 根据 adonis2 结果计算 adjusted R2
+#### calc_adjusted_r2 20261129 ####
 
-#' Calcu Adjusted R2 utility
-#'
-#'
-#'
-#' @param adonis_object Object returned by a PERMANOVA/adonis calculation.
+
+# 根据 PERMANOVA 结果计算 adjusted R2
+#
+# adonis_object: vegan::adonis2() 返回的整体模型检验结果
+
+#' @title Calculate Adjusted R-Squared for PERMANOVA
+#' @description Calculate the adjusted R-squared of an overall
+#'   PERMANOVA model using its sample size, model degrees of
+#'   freedom, and R-squared.
+#' @param adonis_object An overall model test result returned
+#'   by `vegan::adonis2()`.
 #' @return A numeric adjusted R-squared value.
 #' @export
-calcu_adjusted_r2 <- function(adonis_object) {
+
+calc_adjusted_r2 <- function(adonis_object) {
   n_observations <- adonis_object$Df[nrow(adonis_object)] + 1
   d_freedom <- adonis_object$Df[1]
   r2 <- adonis_object$R2[1]
-
+  
   adjusted_r2 <- vegan::RsquareAdj(
     r2, n_observations, d_freedom
   )
-
+  
   return(adjusted_r2)
 }
 
-#### calcu_pairwise_adonis ####
-# 两两 PERMANOVA
-# profile: 行为 feature，列为 sample 的丰度表
-# group: 样本分组表
-# sample_col/group_col: group 中样本列和分组列
-# group_level: 指定分组顺序
 
-#' Calcu Pairwise Adonis utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param sample_meta A sample metadata table containing sample and group columns.
-#' @param sample_col Name of the sample-identifier column.
-#' @param group_col Name of the grouping column.
-#' @param group_level Optional order of group levels.
-#' @param dist_method Distance method; available values are validated with `match.arg()`.
-#' @param permutations Number of permutations used by the significance test.
-#' @param add_plab Whether to add formatted significance labels.
+#### calc_pairwise_adonis 20261129 ####
+
+# 执行两两 PERMANOVA
+#
+# profile     : 行为 feature、列为 sample 的丰度表
+# sample_meta : 样本分组信息表
+# distance    : 已计算的距离矩阵或 dist 对象，优先于 profile
+# sample_col  : 样本 ID 列名
+# group_col   : 样本分组列名
+# group_level : 参与两两比较的分组及其顺序
+# dist_method : 距离计算方法
+# transform   : 丰度转换方法，NULL 表示不转换
+# permutations: PERMANOVA 置换次数
+# add_plab    : 是否添加 P 值显著性标签
+# dist_args   : 传递给 calc_distance() 的额外参数
+# ...         : 传递给 vegan::adonis2() 的额外参数
+#
+# 使用 calc_distance() 统一计算样本间距离。
+# 从距离矩阵中提取各分组对应的子矩阵进行两两 PERMANOVA。
+# 返回 comparison、r2、r2adj、pval 及可选的 plab 列。
+
+#' @title Calculate Pairwise PERMANOVA
+#' @description Perform pairwise permutational multivariate
+#'   analysis of variance between selected sample groups using
+#'   an abundance profile or a precomputed distance matrix.
+#' @inheritParams calc_distance
+#' @inheritParams calc_pcoa
+#' @param group_level Optional group levels retained for comparison.
+#' @param add_plab Whether to add significance labels.
+#' @param dist_args Additional arguments passed to `calc_distance()`.
 #' @param ... Additional arguments passed to `vegan::adonis2()`.
-#' @return A data frame containing pairwise PERMANOVA statistics, P values, adjusted P values, and optional labels.
+#' @return A data frame containing group comparisons, R-squared,
+#'   adjusted R-squared, unadjusted P values, and optional
+#'   significance labels.
 #' @export
-calcu_pairwise_adonis <- function(
-  profile, sample_meta, sample_col = "sample", group_col = "group",
-  group_level = NULL, dist_method = "bray", permutations = 999,
-  add_plab = TRUE, ...
+
+calc_pairwise_adonis <- function(
+  profile = NULL, sample_meta, distance = NULL,
+  sample_col = "sample", group_col = "group",
+  group_level = NULL, dist_method = "bray",
+  transform = "total", permutations = 999,
+  add_plab = TRUE, dist_args = list(), ...
 ) {
-  group <- sample_meta
-  profile <- data.frame(profile, check.names = FALSE)
-  group <- data.frame(group, check.names = FALSE)
-
-  if (!all(c(sample_col, group_col) %in% colnames(group))) {
-    stop("group should contain columns: ", sample_col, " | ", group_col)
+  # 1. Prepare distance and metadata
+  if (is.null(distance)) {
+    if (is.null(profile)) {
+      stop("Either profile or distance must be provided.")
+    }
+    
+    aligned <- .align_profile_meta(
+      profile, sample_meta, sample_col
+    )
+    
+    profile <- aligned$profile
+    sample_meta <- aligned$sample_meta
+    
+    distance <- do.call(
+      calc_distance,
+      c(
+        list(
+          profile = profile,
+          dist_method = dist_method,
+          transform = transform
+        ),
+        dist_args
+      )
+    )
+  } else {
+    distance <- stats::as.dist(distance)
   }
-
+  
+  # 2. Align sample metadata
+  .check_columns(
+    sample_meta, c(sample_col, group_col), object = "sample_meta"
+  )
+  
+  sample_order <- labels(distance)
+  
+  meta <- sample_meta |>
+    dplyr::transmute(
+      sample = as.character(.data[[sample_col]]),
+      group = as.character(.data[[group_col]])
+    ) |>
+    dplyr::filter(sample %in% sample_order, !is.na(group)) |>
+    dplyr::arrange(match(sample, sample_order))
+  
+  if (anyDuplicated(meta$sample)) {
+    stop("Duplicated sample identifiers were found in sample_meta.")
+  }
+  
+  # 设置参与两两比较的分组
   if (is.null(group_level)) {
-    group_level <- unique(group[[group_col]])
+    group_level <- unique(meta$group)
   }
-
-  group_level <- group_level[group_level %in% unique(group[[group_col]])]
-
-  if (length(group_level) < 2) {
+  
+  group_level <- group_level[group_level %in% meta$group]
+  
+  if (length(group_level) < 2L) {
     stop("At least two groups are required.")
   }
-
-  profile <- profile |>
-    vegan::decostand(MARGIN = 2, method = "total")
-
+  
+  dist_mat <- as.matrix(distance)
+  
+  # 3. Perform pairwise PERMANOVA
   data <- purrr::map_dfr(
-    utils::combn(group_level, m = 2, simplify = FALSE), \(x) {
-      meta <- group |>
-        dplyr::filter(.data[[group_col]] %in% x) |>
-        dplyr::filter(.data[[sample_col]] %in% colnames(profile)) |>
-        dplyr::select(
-          sample = dplyr::all_of(sample_col),
-          group = dplyr::all_of(group_col)
-        )
-
-      if (nrow(meta) < 3 || length(unique(meta$group)) < 2) {
+    utils::combn(group_level, 2, simplify = FALSE), \(x) {
+      meta_x <- meta |>
+        dplyr::filter(group %in% x) |>
+        dplyr::mutate(group = factor(group, levels = x))
+      
+      if (nrow(meta_x) < 3L) {
         return(data.frame(
           comparison = paste0(x, collapse = "_vs_"),
           r2 = NA_real_,
           r2adj = NA_real_,
-          pval = NA_real_,
-          check.names = FALSE
+          pval = NA_real_
         ))
       }
-
-      profile_x <- profile[, meta$sample, drop = FALSE]
-
-      meta <- meta |>
-        dplyr::arrange(match(sample, colnames(profile_x)))
-
-      meta$group <- factor(meta$group, levels = x)
-
+      
+      # 提取当前两个分组对应的距离矩阵
+      distance_x <- stats::as.dist(
+        dist_mat[meta_x$sample, meta_x$sample, drop = FALSE]
+      )
+      
       adonis <- vegan::adonis2(
-        t(profile_x) ~ group,
-        data = meta,
+        distance_x ~ group, data = meta_x,
         permutations = permutations,
-        distance = dist_method,
         ...
       )
-
-      r2adj <- calcu_adjusted_r2(adonis)
-
+      
       data.frame(
         comparison = paste0(x, collapse = "_vs_"),
         r2 = adonis$R2[1],
-        r2adj = r2adj,
+        r2adj = calc_adjusted_r2(adonis),
         pval = adonis$`Pr(>F)`[1],
         check.names = FALSE
       )
     }
   )
-
+  
+  # 4. Add significance labels
   if (isTRUE(add_plab)) {
     data <- data |>
       dplyr::mutate(
@@ -614,47 +491,53 @@ calcu_pairwise_adonis <- function(
         )
       )
   }
-
+  
   return(data)
 }
 
-#### plot_pairwise_adonis ####
+
+#### plot_pairwise_adonis 20261129 ####
+
 # 绘制两两 PERMANOVA 结果
-# data: calcu_pairwise_adonis() 输出结果
-# group_level: 指定分组顺序
+#
+# data       : calc_pairwise_adonis() 返回的结果
+# group_level: 分组展示顺序
+# ...        : 传递给 ggplot2::theme() 的额外参数
+#
+# 圆点大小表示 PERMANOVA R2。
+# 圆点填充颜色表示 P 值显著性水平。
 
-#' Plot Pairwise Adonis utility
-#'
-#'
-#'
-#' @param data An input data frame or compatible object.
+#' @title Plot Pairwise PERMANOVA Results
+#' @description Visualize pairwise PERMANOVA results using
+#'   point sizes for R-squared and fill colors for significance.
+#' @param data A data frame containing comparison, r2, and pval.
 #' @param group_level Optional order of group levels.
-#' @return A ggplot-compatible plot object; computed data or fitted objects are retained as attributes when applicable.
+#' @param ... Additional arguments passed to `ggplot2::theme()`.
+#' @return A ggplot object.
 #' @export
-plot_pairwise_adonis <- function(data, group_level = NULL) {
-  data <- data.frame(data, check.names = FALSE)
 
-  if (!all(c("comparison", "r2", "pval") %in% colnames(data))) {
-    stop("data should contain columns: comparison | r2 | pval")
-  }
-
-  if (is.null(group_level)) {
-    group_level <- unique(c(
-      stringr::str_split_i(data$comparison, "_vs_", 1),
-      stringr::str_split_i(data$comparison, "_vs_", 2)
-    ))
-  }
+plot_pairwise_adonis <- function(data, group_level = NULL, ...) {
+  # 1. Prepare plotting data
+  .check_columns(data, c("comparison", "r2", "pval"), object = "data")
 
   plot_df <- data.frame(
     x = stringr::str_split_i(data$comparison, "_vs_", 1),
     y = stringr::str_split_i(data$comparison, "_vs_", 2),
     r2 = data$r2,
     pval = data$pval
-  ) |>
+  )
+  
+  if (is.null(group_level)) {
+    group_level <- unique(c(plot_df$x, plot_df$y))
+  }
+  
+  # 设置分组顺序及显著性标签
+  plot_df <- plot_df |>
     dplyr::mutate(
       x = factor(x, levels = group_level),
       y = factor(y, levels = rev(group_level)),
       plab = dplyr::case_when(
+        is.na(pval) ~ NA_character_,
         pval <= 0.001 ~ "p\u22640.001",
         pval < 0.01 ~ "p<0.01",
         pval < 0.05 ~ "p<0.05",
@@ -662,32 +545,38 @@ plot_pairwise_adonis <- function(data, group_level = NULL) {
       ),
       plab = factor(
         plab,
-        levels = c("p\u22640.001", "p<0.01", "p<0.05", "p\u22650.05")
+        levels = c(
+          "p\u22640.001", "p<0.01",
+          "p<0.05", "p\u22650.05"
+        )
       )
     )
-
-  p <- ggplot2::ggplot(plot_df, ggplot2::aes(x, y)) +
+  
+  # 2. Draw pairwise PERMANOVA plot
+  p <- ggplot2::ggplot(
+    plot_df, ggplot2::aes(x, y)
+  ) +
     ggplot2::geom_tile(
-      fill = "transparent",
-      color = "black",
-      width = 1,
-      height = 1,
-      linewidth = .4
+      fill = "transparent", color = "black",
+      width = 1, height = 1, linewidth = .4
     ) +
     ggplot2::geom_point(
       ggplot2::aes(size = r2, fill = plab),
-      shape = 21,
-      color = "black",
-      stroke = .4
+      shape = 21, color = "black", stroke = .4,
+      na.rm = TRUE
     ) +
     ggplot2::scale_fill_manual(
       values = c(
         "p\u22640.001" = "#f46d43",
-        "p<0.01"  = "#fee08b",
-        "p<0.05"  = "#abdda4",
-        "p\u22650.05"  = "#3288bd"
+        "p<0.01" = "#fee08b",
+        "p<0.05" = "#abdda4",
+        "p\u22650.05" = "#3288bd"
       ),
-      breaks = c("p\u22640.001", "p<0.01", "p<0.05", "p\u22650.05")
+      breaks = c(
+        "p\u22640.001", "p<0.01",
+        "p<0.05", "p\u22650.05"
+      ),
+      na.translate = FALSE
     ) +
     ggplot2::scale_size_continuous(range = c(6, 12)) +
     ggplot2::labs(x = "", y = "") +
@@ -701,131 +590,407 @@ plot_pairwise_adonis <- function(data, group_level = NULL) {
       aspect.ratio = 1
     ) +
     ggplot2::guides(
-      size = ggplot2::guide_legend(title = stats::as.formula("'Adonis'~R^2"), order = 1),
-      fill = ggplot2::guide_legend(title = "Significance", order = 2, override.aes = list(size = 4))
-    )
-
+      size = ggplot2::guide_legend(
+        title = expression("Adonis" ~ R^2), order = 1
+      ),
+      fill = ggplot2::guide_legend(
+        title = "Significance", order = 2,
+        override.aes = list(size = 4)
+      )
+    ) +
+    ggplot2::theme(...)
+  
   return(p)
 }
 
-#### calcu_betadisper ####
-# 计算组内 beta dispersion，并检验不同组之间离散程度是否存在差异
-# profile: 行为 feature，列为 sample 的丰度表
-# group: 样本分组信息
-# distance: 已计算的距离对象；NULL 时根据 profile 计算
-# sample_col: group 中样本名称所在列
-# group_col: group 中分组信息所在列
-# group_level: 分组顺序
-# dist_method: 距离方法，如 bray / jaccard / euclidean / unifrac
-# permutations: permutation test 的置换次数
-# type: 组中心类型，可选 median / centroid
-# bias_adjust: 是否对小样本组的 dispersion 进行偏倚校正
-# ...: 传入 calcu_distance()
 
-#' Calcu Betadisper utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param sample_meta A sample metadata table containing sample and group columns.
-#' @param distance A precomputed distance object; when supplied, it takes precedence over `profile`.
-#' @param sample_col Name of the sample-identifier column.
-#' @param group_col Name of the grouping column.
-#' @param group_level Optional order of group levels.
-#' @param dist_method Distance method; available values are validated with `match.arg()`.
-#' @param permutations Number of permutations used by the significance test.
-#' @param type Analysis or value type; supported values are shown in Usage.
-#' @param bias_adjust Whether to apply the small-sample bias correction in `vegan::betadisper()`.
-#' @param ... Additional arguments forwarded to `calcu_distance()`.
-#' @return A list containing the betadisper object, group metadata, permutation/ANOVA/Tukey tests, and sample distances to group centers.
+#### calc_pairwise_anosim 20261129 ####
+
+# 执行两两 ANOSIM
+#
+# profile     : 行为 feature、列为 sample 的丰度表
+# sample_meta : 样本分组信息表
+# distance    : 已计算的距离矩阵或 dist 对象，优先于 profile
+# sample_col  : 样本 ID 列名
+# group_col   : 样本分组列名
+# group_level : 参与两两比较的分组及其顺序
+# dist_method : 距离计算方法
+# transform   : 丰度转换方法，NULL 表示不转换
+# permutations: ANOSIM 置换次数
+# add_plab    : 是否添加 P 值显著性标签
+# dist_args   : 传递给 calc_distance() 的额外参数
+# ...         : 传递给 vegan::anosim() 的额外参数
+#
+# 使用 calc_distance() 统一计算样本间距离。
+# 从距离矩阵中提取各分组对应的子矩阵进行两两 ANOSIM。
+# 返回 comparison、r、pval 及可选的 plab 列。
+
+#' @title Calculate Pairwise ANOSIM
+#' @description Perform pairwise analysis of similarities
+#'   between selected sample groups using an abundance profile
+#'   or a precomputed distance matrix.
+#' @inheritParams calc_pairwise_adonis
+#' @param permutations Number of permutations used for ANOSIM.
+#' @param ... Additional arguments passed to `vegan::anosim()`.
+#' @return A data frame containing group comparisons, ANOSIM R
+#'   statistics, unadjusted P values, and optional significance labels.
 #' @export
-calcu_betadisper <- function(
-  profile = NULL, sample_meta, distance = NULL, sample_col = "sample",
-  group_col = "group", group_level = NULL, dist_method = "bray",
+
+calc_pairwise_anosim <- function(
+    profile = NULL, sample_meta, distance = NULL,
+    sample_col = "sample", group_col = "group",
+    group_level = NULL, dist_method = "bray",
+    transform = "total", permutations = 999,
+    add_plab = TRUE, dist_args = list(), ...
+) {
+  # 1. Prepare distance and metadata
+  if (is.null(distance)) {
+    if (is.null(profile)) {
+      stop("Either profile or distance must be provided.")
+    }
+    
+    aligned <- .align_profile_meta(
+      profile, sample_meta, sample_col
+    )
+    
+    profile <- aligned$profile
+    sample_meta <- aligned$sample_meta
+    
+    distance <- do.call(
+      calc_distance,
+      c(
+        list(
+          profile = profile,
+          dist_method = dist_method,
+          transform = transform
+        ),
+        dist_args
+      )
+    )
+  } else {
+    distance <- stats::as.dist(distance)
+  }
+  
+  # 2. Align sample metadata
+  .check_columns(
+    sample_meta, c(sample_col, group_col), object = "sample_meta"
+  )
+  
+  sample_order <- labels(distance)
+  
+  meta <- sample_meta |>
+    dplyr::transmute(
+      sample = as.character(.data[[sample_col]]),
+      group = as.character(.data[[group_col]])
+    ) |>
+    dplyr::filter(sample %in% sample_order, !is.na(group)) |>
+    dplyr::arrange(match(sample, sample_order))
+  
+  if (anyDuplicated(meta$sample)) {
+    stop("Duplicated sample identifiers were found in sample_meta.")
+  }
+  
+  # 设置参与两两比较的分组
+  if (is.null(group_level)) {
+    group_level <- unique(meta$group)
+  }
+  
+  group_level <- group_level[group_level %in% meta$group]
+  
+  if (length(group_level) < 2L) {
+    stop("At least two groups are required.")
+  }
+  
+  dist_mat <- as.matrix(distance)
+  
+  # 3. Perform pairwise ANOSIM
+  data <- purrr::map_dfr(
+    utils::combn(group_level, 2, simplify = FALSE), \(x) {
+      meta_x <- meta |>
+        dplyr::filter(group %in% x) |>
+        dplyr::mutate(group = factor(group, levels = x))
+      
+      if (nrow(meta_x) < 3L) {
+        return(data.frame(
+          comparison = paste0(x, collapse = "_vs_"),
+          r = NA_real_,
+          pval = NA_real_
+        ))
+      }
+      
+      # 提取当前两个分组对应的距离矩阵
+      distance_x <- stats::as.dist(
+        dist_mat[meta_x$sample, meta_x$sample, drop = FALSE]
+      )
+      
+      anosim <- vegan::anosim(
+        distance_x, grouping = meta_x$group,
+        permutations = permutations,
+        ...
+      )
+      
+      data.frame(
+        comparison = paste0(x, collapse = "_vs_"),
+        r = round(anosim$statistic, 4),
+        pval = anosim$signif,
+        check.names = FALSE
+      )
+    }
+  )
+  
+  # 4. Add significance labels
+  if (isTRUE(add_plab)) {
+    data <- data |>
+      dplyr::mutate(
+        plab = cut(
+          pval,
+          breaks = c(-Inf, 0.001, 0.01, 0.05, Inf),
+          labels = c("***", "**", "*", "ns")
+        )
+      )
+  }
+  
+  return(data)
+}
+
+
+#### plot_pairwise_anosim 20261129 ####
+
+# 绘制两两 ANOSIM 结果
+#
+# data       : calc_pairwise_anosim() 返回的结果
+# group_level: 分组展示顺序
+# ...        : 传递给 ggplot2::theme() 的额外参数
+#
+# 圆点大小表示 ANOSIM R 的绝对值。
+# 圆点填充颜色表示 P 值显著性水平。
+
+#' @title Plot Pairwise ANOSIM Results
+#' @description Visualize pairwise ANOSIM results using point
+#'   sizes for absolute R statistics and fill colors for significance.
+#' @param data A data frame containing comparison, r, and pval.
+#' @param group_level Optional order of group levels.
+#' @param ... Additional arguments passed to `ggplot2::theme()`.
+#' @return A ggplot object.
+#' @export
+
+plot_pairwise_anosim <- function(data, group_level = NULL, ...) {
+  # 1. Prepare plotting data
+  .check_columns(
+    data, c("comparison", "r", "pval"), object = "data"
+  )
+  
+  plot_df <- data.frame(
+    x = stringr::str_split_i(data$comparison, "_vs_", 1),
+    y = stringr::str_split_i(data$comparison, "_vs_", 2),
+    r = data$r,
+    pval = data$pval,
+    check.names = FALSE
+  )
+  
+  if (is.null(group_level)) {
+    group_level <- unique(c(plot_df$x, plot_df$y))
+  }
+  
+  # 设置分组顺序及显著性标签
+  plot_df <- plot_df |>
+    dplyr::mutate(
+      x = factor(x, levels = group_level),
+      y = factor(y, levels = rev(group_level)),
+      r_size = abs(r),
+      plab = dplyr::case_when(
+        is.na(pval) ~ NA_character_,
+        pval <= 0.001 ~ "p\u22640.001",
+        pval < 0.01 ~ "p<0.01",
+        pval < 0.05 ~ "p<0.05",
+        TRUE ~ "p\u22650.05"
+      ),
+      plab = factor(
+        plab,
+        levels = c(
+          "p\u22640.001", "p<0.01",
+          "p<0.05", "p\u22650.05"
+        )
+      )
+    )
+  
+  # 2. Draw pairwise ANOSIM plot
+  p <- ggplot2::ggplot(
+    plot_df, ggplot2::aes(x, y)
+  ) +
+    ggplot2::geom_tile(
+      fill = "transparent", color = "black",
+      width = 1, height = 1, linewidth = .4
+    ) +
+    ggplot2::geom_point(
+      ggplot2::aes(size = r_size, fill = plab),
+      shape = 21, color = "black", stroke = .4,
+      na.rm = TRUE
+    ) +
+    ggplot2::scale_fill_manual(
+      values = c(
+        "p\u22640.001" = "#f46d43",
+        "p<0.01" = "#fee08b",
+        "p<0.05" = "#abdda4",
+        "p\u22650.05" = "#3288bd"
+      ),
+      breaks = c(
+        "p\u22640.001", "p<0.01",
+        "p<0.05", "p\u22650.05"
+      ),
+      na.translate = FALSE
+    ) +
+    ggplot2::scale_size_continuous(range = c(6, 12)) +
+    ggplot2::labs(x = "", y = "") +
+    ggplot2::theme_bw() +
+    ggplot2::theme(
+      axis.ticks = ggplot2::element_blank(),
+      axis.text = ggplot2::element_text(size = 10, color = "black"),
+      axis.title = ggplot2::element_text(size = 10, color = "black"),
+      plot.title = ggplot2::element_text(size = 10, color = "black"),
+      panel.border = ggplot2::element_blank(),
+      panel.grid = ggplot2::element_blank(),
+      aspect.ratio = 1
+    ) +
+    ggplot2::guides(
+      size = ggplot2::guide_legend(
+        title = "ANOSIM |R|", order = 1
+      ),
+      fill = ggplot2::guide_legend(
+        title = "Significance", order = 2,
+        override.aes = list(size = 4)
+      )
+    ) +
+    ggplot2::theme(...)
+  
+  return(p)
+}
+
+
+#### calc_betadisper 20261129 ####
+
+# 计算组内 beta dispersion，并检验不同组之间的离散程度
+#
+# profile     : 行为 feature、列为 sample 的丰度表
+# sample_meta : 样本分组信息表
+# distance    : 已计算的距离矩阵或 dist 对象，优先于 profile
+# sample_col  : 样本 ID 列名
+# group_col   : 样本分组列名
+# group_level : 分组顺序
+# dist_method : 距离计算方法
+# permutations: 置换检验的置换次数
+# type        : 组中心类型，median 或 centroid
+# bias_adjust : 是否执行小样本偏倚校正
+# ...         : 传递给 calc_distance() 的额外参数
+#
+# 使用 vegan::betadisper() 计算各样本到对应组中心的距离。
+# 返回 beta dispersion 对象、置换检验、ANOVA、Tukey HSD
+# 及样本到对应组中心的距离。
+
+#' @title Calculate Multivariate Beta Dispersion
+#' @description Calculate distances to group centers and assess
+#'   differences in multivariate dispersion using permutation
+#'   tests, ANOVA, and Tukey's HSD test.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param sample_meta A sample metadata table.
+#' @param distance A precomputed distance matrix or dist object.
+#'   Takes precedence over profile.
+#' @param sample_col Column containing sample identifiers.
+#' @param group_col Column containing sample groups.
+#' @param group_level Optional order of group levels.
+#' @param dist_method Distance calculation method.
+#' @param permutations Number of permutations used for testing.
+#' @param type Group center type: "median" or "centroid".
+#' @param bias_adjust Whether to apply the small-sample bias correction.
+#' @param ... Additional arguments passed to `calc_distance()`.
+#' @return A list containing the fitted betadisper object,
+#'   aligned metadata, permutation test, ANOVA, Tukey test,
+#'   sample distances to group centers, and analysis settings.
+#' @export
+
+calc_betadisper <- function(
+  profile = NULL, sample_meta, distance = NULL,
+  sample_col = "sample", group_col = "group",
+  group_level = NULL, dist_method = "bray",
   permutations = 999, type = c("median", "centroid"),
   bias_adjust = FALSE, ...
 ) {
-  group <- sample_meta
+  # 1. Prepare distance
   type <- match.arg(type)
-
-  group <- data.frame(group, check.names = FALSE)
-  if (!all(c(sample_col, group_col) %in% colnames(group))) {
-    stop("group should contain columns: ", sample_col, " | ", group_col)
-  }
-
-  # Calculate distance if distance matrix is not provided
+  
+  .check_columns(sample_meta, c(sample_col, group_col), object = "sample_meta")
+  
   if (is.null(distance)) {
     if (is.null(profile)) {
-      stop("Need either profile or distance.")
+      stop("Either profile or distance must be provided.")
     }
-    distance <- calcu_distance(profile = profile, dist_method = dist_method, ...)
+    
+    distance <- calc_distance(
+      profile = profile, dist_method = dist_method, ...
+    )
+  } else {
+    distance <- stats::as.dist(distance)
   }
-
-  distance <- stats::as.dist(distance)
+  
+  # 2. Align sample metadata
   sample_order <- labels(distance)
-
-  # Match sample information with distance matrix
-  meta <- group |>
-    dplyr::select(
-      sample = dplyr::all_of(sample_col),
-      group = dplyr::all_of(group_col)
+  
+  meta <- sample_meta |>
+    dplyr::transmute(
+      sample = as.character(.data[[sample_col]]),
+      group = as.character(.data[[group_col]])
     ) |>
     dplyr::filter(sample %in% sample_order) |>
     dplyr::arrange(match(sample, sample_order))
-
+  
   if (!identical(meta$sample, sample_order)) {
-    stop(
-      "Samples in distance and group do not match, ",
-      "or duplicated samples exist in group."
-    )
+    stop("Sample metadata does not match the distance matrix.")
   }
-
+  
   if (anyNA(meta$group)) {
-    stop("Missing values are not allowed in group.")
+    stop("Missing group labels were found in sample_meta.")
   }
-
-  # Set group levels
+  
+  # 设置分组顺序
   if (is.null(group_level)) {
     group_level <- unique(meta$group)
-  } else {
-    if (!all(unique(meta$group) %in% group_level)) {
-      stop("group_level should contain all groups in the data.")
-    }
-    group_level <- group_level[group_level %in% unique(meta$group)]
   }
-
+  
+  group_level <- group_level[group_level %in% meta$group]
+  
+  if (!all(meta$group %in% group_level)) {
+    stop("group_level must include all retained groups.")
+  }
+  
   meta$group <- factor(meta$group, levels = group_level)
-
-  if (length(group_level) < 2) {
+  
+  if (length(group_level) < 2L) {
     stop("At least two groups are required for betadisper.")
   }
-
-  # Calculate beta dispersion
+  
+  # 3. Calculate beta dispersion
   betadisper <- vegan::betadisper(
     distance, meta$group,
     type = type, bias.adjust = bias_adjust
   )
-
-  # Statistical tests
+  
+  # 4. Perform statistical tests
   permutest <- vegan::permutest(
-    betadisper,
-    permutations = permutations, pairwise = TRUE
+    betadisper, permutations = permutations, pairwise = TRUE
   )
+  
   anova_test <- stats::anova(betadisper)
   tukey_test <- stats::TukeyHSD(betadisper)
-
-  # Distance of each sample to its group center
+  
+  # 5. Prepare sample distances
   dist_df <- data.frame(
     sample = names(betadisper$distances),
     value = as.numeric(betadisper$distances),
     check.names = FALSE
   ) |>
-    dplyr::left_join(meta, by = "sample") |>
-    dplyr::mutate(
-      group = factor(group, levels = group_level)
-    )
-
-  # Output
+    dplyr::left_join(meta, by = "sample")
+  
+  # 6. Format output
   result <- list(
     object = betadisper,
     group = meta,
@@ -836,157 +1001,174 @@ calcu_betadisper <- function(
     type = type,
     bias_adjust = bias_adjust
   )
-
+  
   attr(result$dist_data, "label") <- glue::glue(
     "The distance between each sample and the multivariate center of the group
     to which it belongs, calculated using the '{type}' method."
   )
-
+  
   return(result)
 }
 
-#### plot_betadisper ####
-# 绘制 calcu_betadisper 计算得到的组内 beta dispersion
-# result: calcu_betadisper 返回的结果
-# group_color: 各分组对应的颜色
-# title: 图标题
-# subtitle: 图副标题；NULL 时自动显示 permutation test 和 ANOVA 的 p 值
-# aspect_ratio: 图形纵横比
-# show_grid: 是否显示主网格线
-# x_text_angle: x 轴文字旋转角度
 
-#' Plot Betadisper utility
-#'
-#'
-#'
-#' @param result Result object or table to summarize.
-#' @param group_color Optional colors aligned to `group_level`.
-#' @param title Optional plot or result title.
-#' @param subtitle Optional plot subtitle.
-#' @param aspect_ratio Panel aspect ratio passed to `ggplot2::theme()`.
-#' @param show_grid Whether to draw panel grid lines.
-#' @param x_text_angle Rotation angle, in degrees, for x-axis text.
-#' @return A ggplot-compatible plot object; computed data or fitted objects are retained as attributes when applicable.
+#### plot_betadisper 20261129 ####
+
+# 绘制组内 beta dispersion 箱线图
+#
+# result     : calc_betadisper() 返回的结果
+# group_color: 分组颜色向量
+# title      : 图标题
+# subtitle   : 图副标题，NULL 时显示置换检验和 ANOVA 的 P 值
+# show_grid  : 是否显示主网格线
+# ...        : 传递给 ggplot2::theme() 的额外参数
+#
+# 展示各样本到对应分组中心的距离。
+
+#' @title Plot Multivariate Beta Dispersion
+#' @description Visualize sample distances to group centers
+#'   with optional permutation test and ANOVA annotations.
+#' @param result A result list returned by `calc_betadisper()`.
+#' @param group_color Optional named or unnamed vector of group colors.
+#' @param title Plot title.
+#' @param subtitle Plot subtitle. NULL displays permutation
+#'   test and ANOVA P values.
+#' @param show_grid Whether to display major panel grid lines.
+#' @param ... Additional arguments passed to `ggplot2::theme()`.
+#' @return A ggplot object.
 #' @export
+
 plot_betadisper <- function(
-  result, group_color = NULL, title = NULL, subtitle = NULL,
-  aspect_ratio = NULL, show_grid = FALSE, x_text_angle = 0
+    result, group_color = NULL, title = NULL, subtitle = NULL,
+    show_grid = FALSE, ...
 ) {
+  # 1. Prepare plotting data
   dist_df <- result$dist_data
   group_level <- levels(dist_df$group)
-
-  # Set group colors
-  if (is.null(group_color)) {
-    palette <- c(
-      "#66c2a5", "#fc8d62", "#8da0cb", "#e78ac3",
-      "#a6d854", "#ffd92f", "#e5c494", "#b3b3b3"
-    )
-    group_color <- structure(
-      rep(palette, length.out = length(group_level)),
-      names = group_level
-    )
-  } else {
-    if (!is.null(names(group_color)) && all(group_level %in% names(group_color))) {
-      group_color <- group_color[group_level]
-    } else {
-      group_color <- rep(group_color, length.out = length(group_level))
-      names(group_color) <- group_level
-    }
-  }
-
-  # Add statistical results to subtitle
+  
+  group_color <- .resolve_group_colors(group_level, group_color)
+  
+  # 2. Prepare statistical annotation
   if (is.null(subtitle)) {
     p_perm <- result$permutest$tab[1, "Pr(>F)"]
     p_anova <- result$anova[1, "Pr(>F)"]
-
-    p_perm <- ifelse(
-      p_perm < .001, "italic(p) < 0.001",
-      glue::glue('italic(p) == {sprintf("%.3f", p_perm)}')
+    
+    p_perm <- if (is.na(p_perm)) {
+      quote(italic(p) == "NA")
+    } else if (p_perm < 0.001) {
+      quote(italic(p) < 0.001)
+    } else {
+      bquote(italic(p) == .(sprintf("%.3f", p_perm)))
+    }
+    
+    p_anova <- if (is.na(p_anova)) {
+      quote(italic(p) == "NA")
+    } else if (p_anova < 0.001) {
+      quote(italic(p) < 0.001)
+    } else {
+      bquote(italic(p) == .(sprintf("%.3f", p_anova)))
+    }
+    
+    subtitle <- bquote(
+      "Permutation test:" ~ .(p_perm) ~ "," ~
+        "ANOVA:" ~ .(p_anova)
     )
-
-    p_anova <- ifelse(
-      p_anova < .001, "italic(p) < 0.001",
-      glue::glue('italic(p) == {sprintf("%.3f", p_anova)}')
-    )
-
-    subtitle <- glue::glue("'Permutation test:'~{p_perm}*','~~'ANOVA:'~{p_anova}")
-    subtitle <- parse(text = subtitle)
   }
-
-  # Y-axis label according to center type
+  
+  # 3. Prepare axis label
   ylab <- if (identical(result$type, "centroid")) {
     "Distance to centroid"
   } else {
     "Distance to spatial median"
   }
-
-  plt <- ggpubr::ggboxplot(
+  
+  # 4. Draw beta dispersion plot
+  p <- ggpubr::ggboxplot(
     dist_df,
-    x = "group", y = "value", fill = "group", legend = "none",
-    palette = group_color, xlab = "", ylab = ylab, outlier.shape = NA,
-    x.text.angle = x_text_angle, title = title, subtitle = subtitle
+    x = "group", y = "value", fill = "group", legend = "none", 
+    palette = group_color, xlab = "", ylab = ylab, 
+    outlier.shape = NA, title = title, subtitle = subtitle
   ) +
     ggplot2::geom_jitter(
-      size = 2.8, width = .25, fill = "white", shape = 21, color = "black",
-      show.legend = FALSE
+      size = 2.8, width = .25, fill = "white", shape = 21, 
+      color = "black", show.legend = FALSE
     ) +
     ggplot2::theme(
-      aspect.ratio = aspect_ratio,
       axis.ticks.length = grid::unit(2, "mm"),
       plot.title = ggplot2::element_text(hjust = .5, face = "bold"),
       plot.subtitle = ggplot2::element_text(hjust = .5)
     )
-
+  
+  # 设置网格线
   if (isTRUE(show_grid)) {
-    plt <- plt +
+    p <- p +
       ggplot2::theme(
         panel.grid.major = ggplot2::element_line(linewidth = .5, color = "grey90"),
         panel.grid.minor = ggplot2::element_blank()
       )
   }
-
-  return(plt)
+  
+  p <- p + ggplot2::theme(...)
+  
+  return(p)
 }
 
-#### calcu_adonis_r2 ####
-# 根据距离矩阵和分组手动计算 PERMANOVA R2
-# R² 的计算公式
-# R² = SS_between / SS_total
-# SS_between：组间平方和（Between-group Sum of Squares）
-# SS_total：总平方和（Total Sum of Squares）
-# SS_between = SS_total - SS_within
-# SS_within：累加各组中的平方和
 
-#' Calcu Adonis R2 utility
-#'
-#'
-#'
-#' @param dist A distance object used by the analysis.
-#' @param group_labels Labels corresponding to group labels.
+#### calc_adonis_r2 20261129 ####
+
+# 根据距离矩阵和样本分组直接计算 PERMANOVA R2
+#
+# distance    : 已计算的距离矩阵或 dist 对象
+# group_labels: 与距离矩阵样本顺序一致的分组向量
+#
+# R2 = SS_between / SS_total
+# SS_between = SS_total - SS_within
+#
+# SS_total : 总平方和
+# SS_within: 各分组内部平方和之和
+#
+# 仅计算单因素 PERMANOVA R2，不执行置换检验。
+
+#' @title Calculate PERMANOVA R-Squared
+#' @description Calculate the R-squared of a one-factor
+#'   PERMANOVA model directly from pairwise sample distances
+#'   and group assignments without permutation testing.
+#' @param distance A precomputed distance matrix or dist object.
+#' @param group_labels Group labels aligned with the sample
+#'   order of the distance matrix.
 #' @return A numeric PERMANOVA R-squared value.
 #' @export
-calcu_adonis_r2 <- function(dist, group_labels) {
-  dist <- as.matrix(dist)
 
-  if (nrow(dist) != length(group_labels)) {
-    stop("length of group_labels should be equal to sample number in dist.")
+calc_adonis_r2 <- function(distance, group_label) {
+  # 1. Prepare distance and group labels
+  dist_mat <- as.matrix(distance)
+
+  if (nrow(dist_mat) != length(group_labels)) {
+    stop("The length of group_labels must match the number of samples.")
   }
-
+  
   group_labels <- as.character(group_labels)
-
-  SS_total <- sum(dist^2, na.rm = TRUE) / (2 * nrow(dist))
-
-  SS_within <- purrr::map_vec(
+  
+  if (anyNA(group_labels)) {
+    stop("Missing values are not allowed in group_labels.")
+  }
+  
+  # 2. Calculate total sum of squares
+  ss_total <- sum(dist_mat^2, na.rm = TRUE) /
+    (2 * nrow(dist_mat))
+  
+  # 3. Calculate within-group sum of squares
+  ss_within <- purrr::map_dbl(
     unique(group_labels), \(x) {
-      sample_index <- which(group_labels == x)
-      sub_dist <- dist[sample_index, sample_index, drop = FALSE]
-
-      sum(sub_dist^2, na.rm = TRUE) / (2 * length(sample_index))
+      idx <- which(group_labels == x)
+      sub_dist <- dist_mat[idx, idx, drop = FALSE]
+      
+      sum(sub_dist^2, na.rm = TRUE) / (2 * length(idx))
     }
   ) |>
-    sum(na.rm = TRUE)
-
-  r2 <- (SS_total - SS_within) / SS_total
-
+    sum()
+  
+  # 4. Calculate PERMANOVA R2
+  r2 <- (ss_total - ss_within) / ss_total
+  
   return(r2)
 }

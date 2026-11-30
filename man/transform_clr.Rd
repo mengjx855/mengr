@@ -7,15 +7,18 @@
 transform_clr(x, pseudocount = 1e-06, use_half_minimum = FALSE)
 }
 \arguments{
-\item{x}{Primary vector or object supplied to the utility.}
+\item{x}{Numeric vector representing one composition.}
 
-\item{pseudocount}{Positive value used to replace or offset zeros before logarithmic operations.}
+\item{pseudocount}{Positive value used when
+\code{use_half_minimum = FALSE}, or when no positive value is available.}
 
-\item{use_half_minimum}{Whether non-positive values are replaced by half the smallest positive value.}
+\item{use_half_minimum}{Whether non-positive and missing values are replaced
+by half of the smallest positive value in \code{x}.}
 }
 \value{
-A numeric vector of centered log-ratio values.
+A numeric vector of centered log-ratio transformed values.
 }
 \description{
-\code{transform_clr()} applies a centered log-ratio transformation to one composition.
+Replaces non-positive or missing values and applies a centered log-ratio
+(CLR) transformation to one composition.
 }

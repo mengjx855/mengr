@@ -1,707 +1,405 @@
-#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20221001, 20260923 ####
+#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20221001, 20261129 ####
 
-# 20221001: 添加选择不同距离尺度的参数 dist_method
-# 20231204: update function, check_file_name was deprecated.
-# 20250107: add parameter add_lab_to_plot, show_legend, lab_size, show_grid in plot_pcoa function
-# 20250417: plot function pass to plot_dim()
+# 20221001: add support for different distance methods.
+# 20231204: update functions and deprecate check_file_name().
+# 20250107: add sample labels, legends, and grid options.
+# 20250417: delegate ordination visualization to plot_dim().
 # 20250418: add plot_pcoa_box().
-# 20250617: add new function calcu_adonis_r2().
-# 20250701: update function calcu_betadisper().
-# 20251111: 计算距离前进行hellinger转换
-# 20251116: labels() 获取矩阵行列名
-# 20260527: update some functions.
-# 20260819: keep pcoa-related functions, others had been moved to diversity.R
-# 20260916: standardize documentation and rename internal data-frame variables to the `*_df` style.
-# 20260923: clarify metadata argument names and remove Chinese text from Roxygen documentation.
+# 20250617: add calc_adonis_r2().
+# 20250701: update calc_betadisper().
+# 20251111: add Hellinger transformation before distance calculation.
+# 20251116: use labels() to retrieve distance matrix sample identifiers.
+# 20260527: update PCoA-related functions.
+# 20260819: move non-PCoA functions to diversity.R.
+# 20260916: standardize documentation and variable naming.
+# 20260923: clarify metadata argument names.
+# 20261129: reuse calc_distance() and plot_dim(), simplify plotting
+#           arguments, and standardize function and parameter names.
 
 
+#### calc_pcoa 20261129 ####
 
-#### calcu_pcoa ####
-# profile: 行为 feature，列为 sample 的丰度表
-# distance: 已经计算好的 dist 对象；如果提供 distance，则忽略 profile
-# group: 样本分组表；adonis2 = TRUE 时需要
-# sample_col/group_col: group 中样本列和分组列
-# dim: 输出前几个 pcoa 轴
-# cumulative_eig: 累积解释度阈值；如果设置，则自动决定输出轴数
-# dist_method: 距离方法，传给 calcu_distance()
-# prefix: pcoa 轴名前缀
-# adonis2: 是否计算 PERMANOVA
+# 根据丰度表或距离矩阵计算 PCoA
+#
+# profile       : 行为 feature、列为 sample 的丰度表
+# distance      : 已计算的距离矩阵或 dist 对象，优先于 profile
+# sample_meta   : 样本分组信息表
+# sample_col    : 样本 ID 列名
+# group_col     : 样本分组列名
+# n_dim         : 输出的 PCoA 坐标轴数量
+# cumulative_var: 累积解释度阈值，范围 (0, 100]
+# dist_method   : 距离计算方法
+# prefix        : 坐标轴名称前缀，NULL 使用 PC
+# permanova     : 是否执行 PERMANOVA
+# permutations  : PERMANOVA 置换次数
+# ...           : 传递给 calc_distance() 的额外参数
+#
+# 特征值解释度以全部正特征值之和作为分母。
+# cumulative_var 非 NULL 时，根据累积解释度确定输出轴数。
+# 返回降维坐标、距离矩阵、特征值解释度及可选的 PERMANOVA 结果。
 
-#' Calcu pcoa utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param distance A precomputed distance object; when supplied, it takes precedence over `profile`.
-#' @param sample_meta A sample metadata table containing sample and group columns.
-#' @param sample_col Name of the sample-identifier column.
-#' @param group_col Name of the grouping column.
-#' @param dim Number of ordination dimensions retained in the returned coordinate table.
-#' @param cumulative_eig Cumulative explained-variance threshold used to retain ordination axes.
-#' @param dist_method Distance method; available values are validated with `match.arg()`.
-#' @param prefix Prefix used when naming derived coordinates or labels.
-#' @param adonis2 Whether to run PERMANOVA with `vegan::adonis2()` and attach its result.
-#' @param permutations Number of permutations used by the significance test.
-#' @param ... Additional arguments passed to distance calculation or `vegan::adonis2()`.
-#' @return A list containing the PCoA object, sample coordinates, eigenvalues, and explained variance.
-#' @importFrom rlang .data
+#' @title Calculate Principal Coordinates Analysis
+#' @description Perform principal coordinates analysis (PCoA)
+#'   from a feature abundance profile or a precomputed distance
+#'   matrix, with optional PERMANOVA.
+#' @param profile A feature-by-sample numeric matrix or data frame.
+#' @param distance A precomputed distance matrix or dist object.
+#'   Takes precedence over profile.
+#' @param sample_meta Sample metadata required when permanova = TRUE.
+#' @param sample_col Column containing sample identifiers.
+#' @param group_col Column containing sample groups.
+#' @param n_dim Number of principal coordinate axes retained.
+#' @param cumulative_var Optional cumulative explained-variance
+#'   threshold expressed as a percentage.
+#' @param dist_method Distance calculation method.
+#' @param prefix Coordinate axis prefix. NULL uses "PC".
+#' @param permanova Whether to perform PERMANOVA.
+#' @param permutations Number of permutations used for PERMANOVA.
+#' @param ... Additional arguments passed to `calc_distance()`.
+#' @return A list containing sample coordinates, distances,
+#'   eigenvalue percentages, axis labels, and optional PERMANOVA results.
 #' @export
-calcu_pcoa <- function(
-  profile = NULL, distance = NULL, sample_meta = NULL,
-  sample_col = "sample", group_col = "group", dim = 2,
-  cumulative_eig = NULL,
-  dist_method = c("bray", "jaccard", "euclidean", "manhattan", "unifrac"),
-  prefix = NULL, adonis2 = FALSE, permutations = 999, ...
+
+calc_pcoa <- function(
+    profile = NULL, distance = NULL, sample_meta = NULL,
+    sample_col = "sample", group_col = "group", n_dim = 2,
+    cumulative_var = NULL, dist_method = "bray", prefix = NULL,
+    permanova = FALSE, permutations = 999, ...
 ) {
-  group <- sample_meta
-  ## 1. 检查距离方法并计算或整理距离矩阵
-  dist_method <- .match_distance_method(dist_method)
-  ## 如果没有提供 distance，就用 calcu_distance() 计算
+  # 1. Prepare distance
   if (is.null(distance)) {
     if (is.null(profile)) {
-      stop("Need either profile or distance.")
+      stop("Either profile or distance must be provided.")
     }
-
-    distance <- calcu_distance(
-      profile = profile,
-      dist_method = dist_method,
-      ...
+    
+    distance <- calc_distance(
+      profile = profile, dist_method = dist_method, ...
     )
-  }
-
-  distance <- stats::as.dist(distance)
-
-  ## 2. pcoa
-  if (is.null(cumulative_eig)) {
-    pcoa <- stats::cmdscale(distance, k = dim, eig = TRUE)
   } else {
-    k_all <- attr(distance, "Size") - 1
-    pcoa <- suppressWarnings(stats::cmdscale(distance, k = k_all, eig = TRUE))
-
-    eig_tmp <- pcoa$eig
-    eig_pct_tmp <- round(eig_tmp / sum(eig_tmp[eig_tmp > 0]) * 100, 2)
-    dim <- which(cumsum(eig_pct_tmp) >= cumulative_eig)[1]
+    distance <- stats::as.dist(distance)
   }
-
-  ## 3. eigenvalue percentage
-  pcoa_eig <- round(pcoa$eig / sum(pcoa$eig[pcoa$eig > 0]) * 100, 2)
-
-  dim <- min(dim, ncol(pcoa$points))
-
+  
+  n_sample <- attr(distance, "Size")
+  
+  if (n_sample < 2L) {
+    stop("PCoA requires at least two samples.")
+  }
+  
+  # 2. Perform PCoA
+  # 指定累积解释度时，计算全部可用坐标轴
+  if (is.null(cumulative_var)) {
+    k <- min(n_dim, n_sample - 1L)
+  } else {
+    if (cumulative_var <= 0 || cumulative_var > 100) {
+      stop("cumulative_var must be within (0, 100].")
+    }
+    
+    k <- n_sample - 1L
+  }
+  
+  pcoa <- stats::cmdscale(distance, k = k, eig = TRUE)
+  
+  # 3. Calculate eigenvalue percentages
+  eig <- pcoa$eig
+  positive_eig <- eig[eig > 0]
+  
+  if (length(positive_eig) == 0L) {
+    stop("No positive eigenvalues were obtained from PCoA.")
+  }
+  
+  pcoa_eig <- eig / sum(positive_eig) * 100
+  
+  # 根据累积解释度确定输出轴数
+  if (!is.null(cumulative_var)) {
+    cumulative_pct <- cumsum(positive_eig) /
+      sum(positive_eig) * 100
+    
+    n_dim <- if (cumulative_var == 100) {
+      length(positive_eig)
+    } else {
+      which(cumulative_pct >= cumulative_var)[1]
+    }
+  }
+  
+  n_dim <- min(n_dim, ncol(pcoa$points))
+  
+  # 4. Prepare sample coordinates
+  if (is.null(prefix)) prefix <- "PC"
+  
+  axis_names <- paste0(prefix, seq_len(n_dim))
+  
   pcoa_points <- data.frame(
-    pcoa$points[, seq_len(dim), drop = FALSE],
+    pcoa$points[, seq_len(n_dim), drop = FALSE],
     check.names = FALSE
-  ) |>
+  )
+  
+  colnames(pcoa_points) <- axis_names
+  
+  pcoa_points <- pcoa_points |>
     tibble::rownames_to_column("sample")
-
-  if (is.null(prefix)) {
-    axis_names <- paste0("PC", seq_len(dim))
-  } else {
-    axis_names <- paste0(prefix, seq_len(dim))
-  }
-
-  colnames(pcoa_points)[2:(dim + 1)] <- axis_names
-
+  
   result <- list(
     point = pcoa_points,
     dist = distance,
     eigenvalue = pcoa_eig,
-    eig_lab = paste0(axis_names, "(", pcoa_eig[seq_len(dim)], "%)")
+    eig_lab = paste0(
+      axis_names, "(", round(pcoa_eig[seq_len(n_dim)], 2), "%)"
+    )
   )
-
-  ## 4. adonis2
-  if (isTRUE(adonis2)) {
-    if (is.null(group)) {
-      stop("Need group information when adonis2 = TRUE.")
+  
+  # 5. Perform PERMANOVA
+  if (isTRUE(permanova)) {
+    if (is.null(sample_meta)) {
+      stop("sample_meta is required when permanova = TRUE.")
     }
-
-    group <- data.frame(group, check.names = FALSE)
-
-    if (!all(c(sample_col, group_col) %in% colnames(group))) {
-      stop("group should contain columns: ", sample_col, " | ", group_col)
-    }
-
+    
+    .check_columns(
+      sample_meta, c(sample_col, group_col), object = "sample_meta"
+    )
+    
+    # 按距离矩阵中的样本顺序整理 metadata
     sample_order <- labels(distance)
-
-    meta <- group |>
-      dplyr::select(
-        sample = dplyr::all_of(sample_col),
-        group = dplyr::all_of(group_col)
+    
+    meta <- sample_meta |>
+      dplyr::transmute(
+        sample = as.character(.data[[sample_col]]),
+        group = factor(.data[[group_col]])
       ) |>
       dplyr::filter(sample %in% sample_order) |>
       dplyr::arrange(match(sample, sample_order))
-
+    
     if (!identical(meta$sample, sample_order)) {
-      stop("Some samples in distance object are missing in group.")
+      stop("Sample metadata does not match the distance matrix.")
     }
-
-    meta$group <- factor(meta$group)
-
+    
     adonis <- vegan::adonis2(
-      distance ~ group,
-      data = meta, permutations = permutations
+      distance ~ group, data = meta, permutations = permutations
     )
-
-    r2 <- round(adonis$R2[1], 4)
-    r2adj <- calcu_adjusted_r2(adonis)
+    
+    r2 <- adonis$R2[1]
+    r2adj <- calc_adjusted_r2(adonis)
     pval <- adonis$`Pr(>F)`[1]
-
-    p_lab <- dplyr::case_when(
-      pval < 0.001 ~ "***",
-      pval < 0.01 ~ "**",
-      pval < 0.05 ~ "*",
-      TRUE ~ "ns"
-    )
-
-    label <- paste0("R2 = ", r2, ", p ", p_lab)
-
+    
+    # 构建用于绘图的统计标签
+    plab <- if (is.na(pval)) {
+      quote(italic(p) == "NA")
+    } else if (pval < 0.001) {
+      quote(italic(p) < 0.001)
+    } else {
+      bquote(italic(p) == .(pval))
+    }
+    
     result[["group"]] <- meta
     result[["adonis2"]] <- adonis
     result[["adonis2_r2"]] <- r2
-    result[["adonis2_r2adj"]] <- round(r2adj, 4)
+    result[["adonis2_r2adj"]] <- r2adj
     result[["adonis2_pval"]] <- pval
-    result[["adonis2_lab"]] <- label
+    result[["adonis2_lab"]] <- bquote(
+      "PERMANOVA: " * R^2 == .(round(r2, 4)) ~ "," ~ .(plab)
+    )
   }
-
-  result
+  
+  return(result)
 }
 
-#### plot_pcoa ####
-# 绘制 pcoa 图
-# profile: 行为 feature，列为 sample 的丰度表
-# distance: 已经计算好的距离矩阵或 dist 对象；如果提供 distance，则优先使用 distance
-# group: 样本分组信息表
-# sample_col/group_col: group 中样本列和分组列
-# sub_sample: 指定样本子集
-# sub_group: 指定分组子集
-# dist_method: 距离方法，默认 bray
-# transform: 计算距离前是否转换，默认 hellinger；NULL 表示不转换
-# adonis2: 是否添加 PERMANOVA 结果作为 subtitle
 
-#' Plot pcoa utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param sample_meta A sample metadata table containing sample and group columns.
-#' @param distance A precomputed distance object; when supplied, it takes precedence over `profile`.
-#' @param sample_col Name of the sample-identifier column.
-#' @param group_col Name of the grouping column.
-#' @param group_level Optional order of group levels.
-#' @param group_color Optional colors aligned to `group_level`.
-#' @param sub_sample Optional sample identifiers retained before analysis.
-#' @param sub_group Optional group values retained before analysis.
-#' @param dist_method Distance method; available values are validated with `match.arg()`.
-#' @param transform Optional transformation applied before analysis.
-#' @param display_type How samples are displayed, such as points alone or points joined to centroids.
-#' @param conf_type Confidence-region geometry: ellipse, encircle, or none.
-#' @param ellipse_level Optional order for `ellipse_level`.
-#' @param title Optional plot or result title.
-#' @param subtitle Optional plot subtitle.
-#' @param xlab Optional x-axis label.
-#' @param ylab Optional y-axis label.
-#' @param legend_title Legend title; `NULL` uses a context-dependent default.
-#' @param add_group_label Whether to label group centroids.
-#' @param add_sample_label Whether to label individual samples.
-#' @param label_size Text size for sample or group labels.
-#' @param point_size Point size used for samples or observations.
-#' @param show_legend Whether to display the plot legend.
-#' @param show_grid Whether to draw panel grid lines.
-#' @param show_line Whether to draw horizontal and vertical reference lines at zero.
-#' @param aspect_ratio Panel aspect ratio passed to `ggplot2::theme()`.
-#' @param theme Plot theme preset; supported values are shown in Usage.
-#' @param adonis2 Whether to run PERMANOVA with `vegan::adonis2()` and attach its result.
-#' @param permutations Number of permutations used by the significance test.
-#' @param ... Additional arguments passed to `vegan::vegdist()` and `plot_dim()`.
-#' @return A ggplot-compatible plot object; computed data or fitted objects are retained as attributes when applicable.
+#### plot_pcoa 20261129 ####
+
+# 绘制 PCoA 降维图
+#
+# profile     : 行为 feature、列为 sample 的丰度表
+# sample_meta : 样本分组信息表
+# distance    : 已计算的距离矩阵或 dist 对象，优先于 profile
+# sample_col  : 样本 ID 列名
+# group_col   : 样本分组列名
+# group_level : 分组展示顺序
+# group_color : 分组颜色向量
+# keep_sample : 指定保留的样本
+# keep_group  : 指定保留的分组
+# dist_method : 距离计算方法
+# transform   : 丰度转换方法，NULL 表示不转换
+# title       : 图标题
+# subtitle    : 图副标题
+# xlab        : x 轴标题，默认显示第一轴解释度
+# ylab        : y 轴标题，默认显示第二轴解释度
+# legend_title: 图例标题
+# permanova   : 是否执行 PERMANOVA
+# permutations: PERMANOVA 置换次数
+# dist_args   : 传递给 calc_distance() 的额外参数
+# ...         : 传递给 plot_dim() 的绘图及主题参数
+#
+# 使用 calc_distance() 计算样本间距离。
+# 使用 calc_pcoa() 完成降维及 PERMANOVA。
+# 使用 plot_dim() 完成降维结果的可视化。
+
+#' @title Draw Principal Coordinates Analysis Plots
+#' @description Perform principal coordinates analysis and visualize
+#'   sample relationships with optional PERMANOVA statistics.
+#' @inheritParams calc_pcoa
+#' @inheritParams calc_distance
+#' @inheritParams plot_dim
+#' @param keep_sample Optional sample identifiers retained for analysis.
+#' @param keep_group Optional group names retained for analysis.
+#' @param dist_args Additional arguments passed to `calc_distance()`.
+#' @param ... Additional plotting and theme arguments passed to
+#'   `plot_dim()`.
+#' @return A ggplot object with plotting data, distances, eigenvalue
+#'   percentages, and optional PERMANOVA results retained as attributes.
 #' @export
+
 plot_pcoa <- function(
   profile = NULL, sample_meta, distance = NULL,
   sample_col = "sample", group_col = "group",
   group_level = NULL, group_color = NULL,
-  sub_sample = NULL, sub_group = NULL,
-  dist_method = c("bray", "jaccard", "euclidean", "manhattan", "unifrac"),
-  transform = c("hellinger", "total", "pa", "clr"),
-  display_type = c("line", "point"),
-  conf_type = c("ellipse", "encircle", "none"),
-  ellipse_level = .75, title = NULL, subtitle = NULL,
+  keep_sample = NULL, keep_group = NULL,
+  dist_method = "bray", transform = "hellinger",
+  title = NULL, subtitle = NULL,
   xlab = NULL, ylab = NULL, legend_title = NULL,
-  add_group_label = FALSE, add_sample_label = FALSE,
-  label_size = 3, point_size = 1.5,
-  show_legend = TRUE, show_grid = FALSE, show_line = TRUE,
-  aspect_ratio = 3 / 4, theme = c("default", "pubr"),
-  adonis2 = TRUE, permutations = 999, ...
+  permanova = TRUE, permutations = 999,
+  dist_args = list(), ...
 ) {
-  group <- sample_meta
-  dist_method <- .match_distance_method(dist_method)
-  transform <- .match_transform_method(transform)
-  display_type <- match.arg(display_type)
-  conf_type <- match.arg(conf_type)
-  theme <- match.arg(theme)
-
-  group <- data.frame(group, check.names = FALSE)
-
-  if (!all(c(sample_col, group_col) %in% colnames(group))) {
-    stop("group should contain columns: ", sample_col, " | ", group_col)
+  # 1. Prepare sample metadata
+  .check_columns(sample_meta, c(sample_col, group_col), object = "sample_meta")
+  
+  meta <- sample_meta |>
+    dplyr::transmute(
+      sample = as.character(.data[[sample_col]]),
+      group = as.character(.data[[group_col]])
+    ) |>
+    dplyr::filter(!is.na(sample), !is.na(group))
+  
+  # 根据指定样本及分组筛选 metadata
+  if (!is.null(keep_sample)) {
+    meta <- dplyr::filter(meta, sample %in% keep_sample)
   }
-
-  ## 1. 根据样本或分组筛选 metadata
-  if (!is.null(sub_sample)) {
-    group <- dplyr::filter(group, .data[[sample_col]] %in% sub_sample)
+  
+  if (!is.null(keep_group)) {
+    meta <- dplyr::filter(meta, group %in% keep_group)
   }
-
-  if (!is.null(sub_group)) {
-    group <- dplyr::filter(group, .data[[group_col]] %in% sub_group)
+  
+  if (anyDuplicated(meta$sample)) {
+    stop("Duplicated sample identifiers were found in sample_meta.")
   }
-
-  ## 2. 计算或整理距离矩阵
+  
+  # 2. Calculate or subset distance
   if (is.null(distance)) {
     if (is.null(profile)) {
-      stop("Need either profile or distance.")
+      stop("Either profile or distance must be provided.")
     }
-
-    profile <- data.frame(profile, check.names = FALSE)
-    profile <- as.matrix(profile)
-    suppressWarnings(storage.mode(profile) <- "numeric")
-    profile[!is.finite(profile)] <- 0
-
-    sample_use <- intersect(group[[sample_col]], colnames(profile))
-
-    if (length(sample_use) < 2) {
-      stop("NMDS requires at least two matched samples.")
-    }
-
-    group <- group |>
-      dplyr::filter(.data[[sample_col]] %in% sample_use)
-
-    profile <- profile[, group[[sample_col]], drop = FALSE]
-
-    ## 删除全 0 feature 和全 0 sample
-    profile <- profile[
-      rowSums(profile, na.rm = TRUE) != 0,
-      colSums(profile, na.rm = TRUE) != 0,
-      drop = FALSE
-    ]
-
-    if (nrow(profile) == 0) {
-      stop("No valid features remained for NMDS.")
-    }
-
-    if (ncol(profile) < 2) {
-      stop("NMDS requires at least two valid samples.")
-    }
-
-    profile_t <- t(profile)
-
-    if (!is.null(transform)) {
-      profile_t <- vegan::decostand(profile_t, method = transform)
-    }
-
-    profile_t[!is.finite(profile_t)] <- 0
-
-    ## 转换后再次删除全 0 sample，避免 jaccard / bray 出现 empty rows
-    profile_t <- profile_t[rowSums(profile_t, na.rm = TRUE) != 0, , drop = FALSE]
-
-    if (nrow(profile_t) < 2) {
-      stop("NMDS requires at least two valid samples after transformation.")
-    }
-
-    distance <- vegan::vegdist(profile_t, method = dist_method, na.rm = TRUE, ...)
-  } else {
-    distance <- stats::as.dist(distance)
-
-    distance_sample <- labels(distance)
-    sample_use <- distance_sample[distance_sample %in% group[[sample_col]]]
-
-    if (length(sample_use) < 2) {
-      stop("NMDS requires at least two matched samples.")
-    }
-
-    group <- group |>
-      dplyr::filter(.data[[sample_col]] %in% sample_use)
-
-    ## 只有样本确实被筛选时，才把 dist 转成 matrix 后 subset
-    ## 如果 distance 和 group 本来完全匹配，就保留原 dist，避免 as.matrix() 的巨大开销
-    if (!identical(sample_use, distance_sample)) {
-      distance <- stats::as.dist(as.matrix(distance)[sample_use, sample_use])
-    }
-  }
-
-  ## 3. 对齐 group 和 distance 中的样本顺序
-  sample_order <- labels(distance)
-
-  group <- group |>
-    dplyr::filter(.data[[sample_col]] %in% sample_order) |>
-    dplyr::arrange(match(.data[[sample_col]], sample_order))
-
-  if (!identical(group[[sample_col]], sample_order)) {
-    stop("Some samples in distance object are missing in group.")
-  }
-
-  ## 4. 设置分组顺序和颜色
-  if (is.null(group_level)) {
-    group_level <- as.character(unique(group[[group_col]]))
-  }
-
-  group_level <- group_level[group_level %in% unique(group[[group_col]])]
-
-  if (length(group_level) == 0) {
-    stop("No valid group remained for plotting.")
-  }
-
-  group_color <- .resolve_group_colors(group_level, group_color)
-
-  ## 5. pcoa 降维
-  pcoa <- stats::cmdscale(distance, k = 2, eig = TRUE)
-
-  pcoa_points <- data.frame(
-    pcoa$points[, 1:2, drop = FALSE],
-    check.names = FALSE
-  ) |>
-    dplyr::rename_with(~ c("X1", "X2")) |>
-    tibble::rownames_to_column("sample")
-
-  pcoa_eig <- round(
-    pcoa$eig / sum(pcoa$eig[pcoa$eig > 0]) * 100,
-    digits = 2
-  )
-
-  plot_df <- pcoa_points |>
-    dplyr::left_join(
-      dplyr::select(
-        group,
-        sample = dplyr::all_of(sample_col),
-        group = dplyr::all_of(group_col)
-      ),
-      by = "sample"
-    ) |>
-    dplyr::mutate(group = factor(group, levels = group_level))
-
-  ## 6. 坐标轴、标题和图例
-  if (is.null(xlab)) {
-    xlab <- paste0("pcoa1 (", pcoa_eig[1], "%)")
-  }
-
-  if (is.null(ylab)) {
-    ylab <- paste0("pcoa2 (", pcoa_eig[2], "%)")
-  }
-
-  if (is.null(legend_title)) {
-    legend_title <- "Group"
-  }
-
-  if (is.null(title)) {
-    title <- paste0(stringr::str_to_sentence(dist_method), "-distance pcoa")
-  }
-
-  ## 7. PERMANOVA 统计
-  if (isTRUE(adonis2) && is.null(subtitle)) {
-    adonis_group <- group |>
-      dplyr::select(
-        sample = dplyr::all_of(sample_col),
-        group = dplyr::all_of(group_col)
-      ) |>
-      dplyr::arrange(match(sample, sample_order))
-
-    adonis_group$group <- factor(adonis_group$group, levels = group_level)
-
-    adonis <- vegan::adonis2(
-      distance ~ group,
-      data = adonis_group,
-      permutations = permutations
-    )
-
-    subtitle <- substitute(
-      "PERMANOVA: " * R^2 == a ~ ", " ~ italic(p) < b,
-      list(
-        a = round(adonis$R2[1], 4),
-        b = ifelse(adonis$`Pr(>F)`[1] < 0.001, 0.001, adonis$`Pr(>F)`[1])
+    
+    # 在计算距离前筛选参与分析的样本
+    sample_use <- intersect(meta$sample, colnames(profile))
+    profile <- profile[, sample_use, drop = FALSE]
+    
+    distance <- do.call(
+      calc_distance,
+      c(
+        list(
+          profile = profile,
+          dist_method = dist_method,
+          transform = transform
+        ),
+        dist_args
       )
     )
+    
+    distance_label <- dist_method
+
+  } else {
+    distance <- stats::as.dist(distance)
+    distance_label <- attr(distance, "method")
+    
+    distance_sample <- labels(distance)
+    sample_use <- distance_sample[distance_sample %in% meta$sample]
+    
+    # 仅在需要筛选样本时转换为完整距离矩阵
+    if (!identical(sample_use, distance_sample)) {
+      distance <- stats::as.dist(
+        as.matrix(distance)[sample_use, sample_use, drop = FALSE]
+      )
+    }
   }
-
-  ## 8. 传入 plot_dim() 作图
-  p <- plot_dim(
-    data = plot_df, group_level = group_level, group_color = group_color,
-    display_type = display_type, conf_type = conf_type, ellipse_level = ellipse_level,
-    title = title, subtitle = subtitle,
-    xlab = xlab, ylab = ylab, legend_title = legend_title,
-    add_group_label = add_group_label, add_sample_label = add_sample_label,
-    label_size = label_size, point_size = point_size,
-    show_legend = show_legend, show_grid = show_grid,
-    show_line = show_line, aspect_ratio = aspect_ratio,
-    theme = theme
+  
+  # 3. Perform PCoA and PERMANOVA
+  pcoa <- calc_pcoa(
+    distance = distance, sample_meta = meta,
+    n_dim = 2, prefix = "X",
+    permanova = permanova, permutations = permutations
   )
-
-  attr(p, "plot_df") <- plot_df
-  attr(p, "distance") <- distance
-  attr(p, "eigenvalue") <- pcoa_eig
-
-  p
-}
-
-#### plot_pcoa_box ####
-# 绘制 pcoa 主图，并在上方和右侧添加 PC1/PC2 分布箱线图
-# profile/distance 二选一
-# group: 样本分组表
-# sample_col/group_col: group 中样本列和分组列
-
-#' Plot pcoa Box utility
-#'
-#'
-#'
-#' @param profile A feature-by-sample numeric matrix-like object.
-#' @param sample_meta A sample metadata table containing sample and group columns.
-#' @param distance A precomputed distance object; when supplied, it takes precedence over `profile`.
-#' @param sample_col Name of the sample-identifier column.
-#' @param group_col Name of the grouping column.
-#' @param group_level Optional order of group levels.
-#' @param group_color Optional colors aligned to `group_level`.
-#' @param dist_method Distance method; available values are validated with `match.arg()`.
-#' @param display_type How samples are displayed, such as points alone or points joined to centroids.
-#' @param conf_type Confidence-region geometry: ellipse, encircle, or none.
-#' @param ellipse_level Optional order for `ellipse_level`.
-#' @param title Optional plot or result title.
-#' @param subtitle Optional plot subtitle.
-#' @param xlab Optional x-axis label.
-#' @param ylab Optional y-axis label.
-#' @param legend_title Legend title; `NULL` uses a context-dependent default.
-#' @param add_group_label Whether to label group centroids.
-#' @param add_sample_label Whether to label individual samples.
-#' @param label_size Text size for sample or group labels.
-#' @param show_legend Whether to display the plot legend.
-#' @param show_grid Whether to draw panel grid lines.
-#' @param show_line Whether to draw horizontal and vertical reference lines at zero.
-#' @param theme Plot theme preset; supported values are shown in Usage.
-#' @param permutations Number of permutations used by the significance test.
-#' @param ... Additional arguments passed to `plot_pcoa()`.
-#' @return A ggplot-compatible plot object; computed data or fitted objects are retained as attributes when applicable.
-#' @export
-plot_pcoa_box <- function(
-  profile = NULL, sample_meta, distance = NULL, sample_col = "sample",
-  group_col = "group", group_level = NULL, group_color = NULL,
-  dist_method = c("bray", "jaccard", "euclidean", "manhattan", "unifrac"),
-  display_type = c("line", "point"),
-  conf_type = c("ellipse", "encircle", "none"),
-  ellipse_level = .75, title = NULL, subtitle = NULL, xlab = NULL,
-  ylab = NULL, legend_title = NULL, add_group_label = FALSE,
-  add_sample_label = FALSE, label_size = 1.5, show_legend = TRUE,
-  show_grid = FALSE, show_line = TRUE, theme = c("default", "pubr"),
-  permutations = 999, ...
-) {
-  group <- sample_meta
-  dist_method <- .match_distance_method(dist_method)
-  display_type <- match.arg(display_type)
-  conf_type <- match.arg(conf_type)
-  theme <- match.arg(theme)
-
-  group <- data.frame(group, check.names = FALSE)
-
-  if (!all(c(sample_col, group_col) %in% colnames(group))) {
-    stop("group should contain columns: ", sample_col, " | ", group_col)
+  
+  if (ncol(pcoa$point) < 3L) {
+    stop("Fewer than two positive PCoA axes were obtained.")
   }
-
-  res <- calcu_pcoa(
-    profile = profile,
-    distance = distance,
-    sample_meta = group,
-    sample_col = sample_col,
-    group_col = group_col,
-    dim = 2,
-    dist_method = dist_method,
-    adonis2 = TRUE,
-    permutations = permutations,
-    ...
-  )
-
-  meta <- group |>
-    dplyr::select(
-      sample = dplyr::all_of(sample_col),
-      group = dplyr::all_of(group_col)
-    )
-
-  plot_df <- res$point
-  colnames(plot_df)[2:3] <- c("X1", "X2")
-
-  plot_df <- plot_df |>
-    dplyr::left_join(meta, by = "sample") |>
-    dplyr::filter(!is.na(group))
-
+  
+  # 4. Prepare plotting data
+  plot_df <- pcoa$point |>
+    dplyr::left_join(meta, by = "sample")
+  
+  # 设置分组展示顺序
   if (is.null(group_level)) {
     group_level <- unique(plot_df$group)
   }
-
-  group_level <- group_level[group_level %in% unique(plot_df$group)]
-
-  if (length(group_level) == 0) {
-    stop("No valid group remained for plotting.")
+  
+  group_level <- group_level[group_level %in% plot_df$group]
+  
+  if (!all(plot_df$group %in% group_level)) {
+    stop("group_level must include all retained groups.")
   }
-
-  group_color <- .resolve_group_colors(group_level, group_color)
-
-  plot_df <- plot_df |>
-    dplyr::mutate(group = factor(group, levels = group_level))
-
+  
+  plot_df$group <- factor(plot_df$group, levels = group_level)
+  
+  # 5. Prepare plot labels
   if (is.null(xlab)) {
-    xlab <- paste0("pcoa1 (", res$eigenvalue[1], "%)")
+    xlab <- paste0("PCoA1 (", round(pcoa$eigenvalue[1], 2), "%)")
   }
-
+  
   if (is.null(ylab)) {
-    ylab <- paste0("pcoa2 (", res$eigenvalue[2], "%)")
+    ylab <- paste0("PCoA2 (", round(pcoa$eigenvalue[2], 2), "%)")
   }
-
-  if (is.null(legend_title)) {
-    legend_title <- "Group"
-  }
-
+  
+  if (is.null(legend_title)) legend_title <- "Group"
+  
   if (is.null(title)) {
-    title <- paste0(stringr::str_to_sentence(dist_method), "-distance pcoa")
+    title <- if (is.null(distance_label)) { "PCoA" } else {
+      paste0(stringr::str_to_sentence(distance_label), "-distance PCoA")
+    }
   }
-
-  if (is.null(subtitle)) {
-    subtitle <- substitute(
-      "PERMANOVA: " * R^2 == a ~ ", " ~ italic(p) < b,
-      list(
-        a = round(res$adonis2_r2, 4),
-        b = ifelse(res$adonis2_pval < 0.001, 0.001, res$adonis2_pval)
-      )
-    )
+  
+  # 直接使用 calc_pcoa() 生成的 PERMANOVA 标签
+  if (isTRUE(permanova) && is.null(subtitle)) {
+    subtitle <- pcoa$adonis2_lab
   }
-
-  ## 1. pcoa 主图
-  p_main <- plot_dim(
-    data = plot_df,
-    group_level = group_level,
-    group_color = group_color,
-    display_type = display_type,
-    conf_type = conf_type,
-    ellipse_level = ellipse_level,
-    xlab = xlab,
-    ylab = ylab,
-    legend_title = legend_title,
-    add_group_label = add_group_label,
-    add_sample_label = add_sample_label,
-    label_size = label_size,
-    show_legend = FALSE,
-    show_grid = show_grid,
-    show_line = show_line,
-    theme = theme
-  ) +
-    ggplot2::scale_x_continuous(expand = c(.01, .01)) +
-    ggplot2::scale_y_continuous(expand = c(.01, .01))
-
-  x_limits <- ggplot2::ggplot_build(p_main)$layout$panel_params[[1]]$x.range
-  y_limits <- ggplot2::ggplot_build(p_main)$layout$panel_params[[1]]$y.range
-
-  ## 2. PC1 顶部箱线图
-  top_df <- plot_df |>
-    dplyr::select(group, X1)
-
-  top_diff <- top_df |>
-    rstatix::pairwise_wilcox_test(X1 ~ group) |>
-    dplyr::mutate(comparison = paste0(group1, "-", group2)) |>
-    dplyr::pull(p, name = comparison) |>
-    multcompView::multcompLetters()
-
-  top_label <- data.frame(label = top_diff$Letters) |>
-    tibble::rownames_to_column("group") |>
-    dplyr::left_join(
-      top_df |>
-        dplyr::group_by(group) |>
-        dplyr::slice_min(order_by = X1, n = 1),
-      by = "group"
-    )
-
-  p_top <- ggplot2::ggplot(top_df, ggplot2::aes(X1, group, color = group)) +
-    ggplot2::geom_boxplot(fill = NA, outlier.shape = NA, show.legend = FALSE, width = .61) +
-    ggplot2::geom_jitter(size = 1.2, height = .2, show.legend = FALSE) +
-    ggplot2::geom_text(
-      data = top_label,
-      ggplot2::aes(x = X1, y = group, label = label),
-      inherit.aes = FALSE,
-      vjust = .5,
-      size = 4
-    ) +
-    ggplot2::scale_color_manual(values = group_color, drop = FALSE) +
-    ggplot2::scale_x_continuous(expand = c(.01, .01), limits = x_limits) +
-    ggplot2::labs(title = title, subtitle = subtitle, y = "", x = "") +
-    ggplot2::theme_bw() +
-    ggplot2::theme(
-      axis.ticks = ggplot2::element_line(linewidth = .5, color = "black"),
-      axis.ticks.length = grid::unit(2, "mm"),
-      axis.ticks.x = ggplot2::element_blank(),
-      axis.text = ggplot2::element_text(size = 12, color = "black"),
-      axis.text.x = ggplot2::element_blank(),
-      axis.line = ggplot2::element_blank(),
-      plot.title = ggplot2::element_text(size = 12, color = "black", face = "bold"),
-      plot.subtitle = ggplot2::element_text(size = 12, color = "black"),
-      plot.margin = grid::unit(c(0, 0, 0, 0), "mm"),
-      panel.border = ggplot2::element_rect(linewidth = .5, color = "black", fill = NA),
-      panel.background = ggplot2::element_blank(),
-      panel.grid = ggplot2::element_blank(),
-      legend.position = "none"
-    )
-
-  ## 3. PC2 右侧箱线图
-  right_df <- plot_df |>
-    dplyr::select(group, X2)
-
-  right_diff <- right_df |>
-    rstatix::pairwise_wilcox_test(X2 ~ group) |>
-    dplyr::mutate(comparison = paste0(group1, "-", group2)) |>
-    dplyr::pull(p, name = comparison) |>
-    multcompView::multcompLetters()
-
-  right_label <- data.frame(label = right_diff$Letters) |>
-    tibble::rownames_to_column("group") |>
-    dplyr::left_join(
-      right_df |>
-        dplyr::group_by(group) |>
-        dplyr::slice_max(order_by = X2, n = 1),
-      by = "group"
-    )
-
-  p_right <- ggplot2::ggplot(right_df, ggplot2::aes(group, X2, color = group)) +
-    ggplot2::geom_boxplot(fill = NA, outlier.shape = NA, show.legend = FALSE, width = .61) +
-    ggplot2::geom_jitter(size = 1.2, width = .2, show.legend = show_legend) +
-    ggplot2::geom_text(
-      data = right_label,
-      ggplot2::aes(x = group, y = X2, label = label),
-      inherit.aes = FALSE,
-      vjust = .5,
-      size = 4
-    ) +
-    ggplot2::scale_color_manual(values = group_color, drop = FALSE) +
-    ggplot2::scale_y_continuous(expand = c(.01, .01), limits = y_limits) +
-    ggplot2::labs(y = "", x = "", color = legend_title) +
-    ggplot2::theme_bw() +
-    ggplot2::theme(
-      axis.ticks = ggplot2::element_line(linewidth = .5, color = "black"),
-      axis.ticks.length = grid::unit(2, "mm"),
-      axis.ticks.y = ggplot2::element_blank(),
-      axis.text = ggplot2::element_text(size = 12, color = "black"),
-      axis.text.y = ggplot2::element_blank(),
-      axis.line = ggplot2::element_blank(),
-      plot.margin = grid::unit(c(0, 0, 0, 0), "mm"),
-      panel.border = ggplot2::element_rect(linewidth = .5, color = "black", fill = NA),
-      panel.background = ggplot2::element_blank(),
-      panel.grid = ggplot2::element_blank(),
-      legend.background = ggplot2::element_blank(),
-      legend.text = ggplot2::element_text(size = 10, color = "black"),
-      legend.title = ggplot2::element_text(size = 10, color = "black")
-    )
-
-  p <- ggpubr::ggarrange(
-    p_top, NULL,
-    p_main, p_right,
-    ncol = 2,
-    nrow = 2,
-    heights = c(1.7, 3),
-    widths = c(3, 1.5),
-    align = "hv"
+  
+  # 6. Draw ordination plot
+  # 保留默认绘图设置，允许用户通过 ... 覆盖
+  plot_args <- utils::modifyList(
+    list(label_size = 3, aspect.ratio = 3 / 4),
+    list(...), keep.null = TRUE
   )
-
-  attr(p, "pcoa") <- res
-
-  p
+  
+  p <- do.call(
+    plot_dim,
+    c(
+      list(
+        data = plot_df,
+        group_level = group_level,
+        group_color = group_color,
+        title = title, subtitle = subtitle,
+        xlab = xlab, ylab = ylab,
+        legend_title = legend_title
+      ),
+      plot_args
+    )
+  )
+  
+  # 7. Attach analysis results
+  attr(p, "plot_df") <- plot_df
+  attr(p, "distance") <- pcoa$dist
+  attr(p, "eigenvalue") <- pcoa$eigenvalue
+  
+  if (isTRUE(permanova)) {
+    attr(p, "adonis2") <- pcoa$adonis2
+  }
+  
+  return(p)
 }

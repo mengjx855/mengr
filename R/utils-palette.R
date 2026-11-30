@@ -1,4 +1,4 @@
-#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20240304, 20260923 ####
+#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20240304, 20261103 ####
 
 # 20250418: update function.
 # 20250727: update function.
@@ -6,7 +6,8 @@
 # 20260905: add some new continuous palette.
 # 20260916: integrate additional gradients into `palc()`, remove top-level package attachment, and standardize documentation.
 # 20260923: remove Chinese text from Roxygen documentation.
-
+# 20261029: standardize spacing in the newly added pastel12 palette.
+# 20261103: add new discrete palette Contrast6.
 
 #### palette data ####
 .pal_sets <- list(
@@ -75,7 +76,8 @@
     "#370335", "#075149", "#c80813", "#91331f", "#1a9993",
     "#fd8cc1"
   ),
-  igv = c("#5773cc", "#ffb900"),
+  igv      = c("#5773cc", "#ffb900"),
+  xxx      = c("#4DBBD5", "#ff5a5f", "#ffb400", "#007a87"),
   Rainbow1 = c(
     "#FF0000", "#FF4D00", "#FF9900", "#FFE500", "#CCFF00",
     "#80FF00", "#33FF00", "#00FF19", "#00FF66", "#00FFB2",
@@ -102,6 +104,11 @@
   Rainbow5 = c(
     "#f57c6e", "#f2b56e", "#fbe79e", "#84c3b7", "#88d7da",
     "#71b8ed", "#b8aeea", "#f2a8da"
+  ),
+  pastel12 = c(
+    "#60B6C4", "#F6C36B", "#F49574", "#CCA4F2", "#86C364",
+    "#8DB5E7", "#FE88BD", "#C5D96C", "#74CDA0", "#9F88E2",
+    "#CCA476", "#B5B5B5"
   ),
   Spectral = c(
     "#9E0142", "#D53E4F", "#F46D43", "#FDAE61", "#FEE08B",
@@ -149,7 +156,10 @@
   Contrast2 = c("#56B4E9", "#E69F00"),
   Contrast3 = c("#f46d43", "#74add1"), # 多种免疫病病毒组研究中病例和对照组用的颜色
   Contrast4 = c("#f77d4d", "#1f78b4"), # MDD, IBS, ACVD 病例对照中的颜色方案
-  Contrast5 = c("#ffb900", "#5773cc"),
+  Contrast5 = c("#f08178", "#69a7bc"),
+  Contrast6 = c("#ffb900", "#5773cc"),
+  Contrast7 = c("#2563EB", "#DC2626"),
+  Contrast7 = c("#30b9eb", "#ecab20", "#81421c"),
   ReYebl = c(
     "#d53e4f", "#fc8d59", "#fee08b", "#ffffbf", "#e6f598",
     "#99d594", "#3288bd"

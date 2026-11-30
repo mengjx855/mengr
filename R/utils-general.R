@@ -232,32 +232,46 @@ write_xlsx_with_comment <- function(data, filename, comment = "###", sheet = "Sh
   openxlsx::saveWorkbook(wb, file = filename, overwrite = overwrite)
 }
 
-#### read_xlsx_multiple ####
-#' Read xlsx Multiple utility
-#'
-#'
-#'
-#' @param file Path to an input file.
-#' @param sheets Worksheet names to read; `NULL` reads every worksheet.
+#### read_xlsx_multiple 20261104 ####
+
+# 读取 Excel 文件中的多个工作表
+#
+# file  : Excel 文件路径
+# sheets: 指定需要读取的工作表名称；NULL 读取全部工作表
+# ...   : 传递给 openxlsx::read.xlsx() 的其他参数
+#
+# 使用 openxlsx 逐个读取指定的工作表。
+# 返回以工作表名称命名的 list，每个元素为一个 data.frame。
+
+#' @title Read Multiple Excel Worksheets
+#' @description Read selected or all worksheets from an Excel file
+#'   using `openxlsx::read.xlsx()`.
+#' @param file Path to an Excel file.
+#' @param sheets Character vector of worksheet names to read.
+#'   NULL reads all worksheets.
 #' @param ... Additional arguments passed to `openxlsx::read.xlsx()`.
-#' @return A named list of data frames, one for each selected worksheet.
+#' @return A named list of data frames, one for each worksheet.
 #' @export
+
 read_xlsx_multiple <- function(file, sheets = NULL, ...) {
+  
+  # 1. Check dependency
   if (!requireNamespace("openxlsx", quietly = TRUE)) {
     stop("Package 'openxlsx' is required.")
   }
-
+  
+  # 2. Get worksheet names
   if (is.null(sheets)) {
     sheets <- openxlsx::getSheetNames(file)
   }
-
+  
+  # 3. Read worksheets
   data <- lapply(
-    sheets,
-    \(x) openxlsx::read.xlsx(file, sheet = x, ...)
+    sheets, \(x) openxlsx::read.xlsx(file, sheet = x, ...)
   )
-
+  
   names(data) <- sheets
-
+  
   return(data)
 }
 

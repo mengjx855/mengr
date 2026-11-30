@@ -8,14 +8,14 @@
 
 ## 当前信息
 
-| 项目 | 当前本地设置 | 当前工作站设置 |
-| --- | --- | --- |
-| 版本 | `0.0.3` | `0.0.3` |
-| GitHub | `mengjx855/mengr` | `mengjx855/mengr` |
-| 源码目录 | `F:/R_proj/mengr` | `/data/mengjx/R_proj/mengr` |
-| R 版本 | R 4.4.3 | R 4.4.3 |
-| 个人包目录 | `E:/SoftwareData/R/win-library/4.4` | `/home/mengjx/.R/library/4.4` |
-| 默认数据库目录 | `F:/database` | `/home/mengjx/database` |
+| 项目           | 当前本地设置                          | 当前工作站设置                  |
+| -------------- | ------------------------------------- | ------------------------------- |
+| 版本           | `0.0.3`                             | `0.0.3`                       |
+| GitHub         | `mengjx855/mengr`                   | `mengjx855/mengr`             |
+| 源码目录       | `F:/R_proj/mengr`                   | `/data/mengjx/R_proj/mengr`   |
+| R 版本         | R 4.4.3                               | R 4.4.3                         |
+| 个人包目录     | `E:/SoftwareData/R/win-library/4.4` | `/home/mengjx/.R/library/4.4` |
+| 默认数据库目录 | `F:/database`                       | `/home/mengjx/database`       |
 
 ## 使用前先记住
 
@@ -65,29 +65,29 @@ remotes::install_github(
 
 ## 常用函数入口
 
-| 任务 | 建议先看 |
-| --- | --- |
-| profile 转换 | `profile_trans_ra()`、`profile_trans_log2()`、`profile_trans_clr()`、`profile_trans_hellinger()` |
-| profile 筛选与统计 | `profile_filter()`、`profile_top_n()`、`profile_prevalence()`、`profile_statistics()` |
-| 样本或 feature 汇总 | `profile_collapse()`、`profile_aggregate()`、`aggregate_df()` |
-| taxonomy 与组成图 | `taxa_split()`、`taxa_trans()`、`plot_compos()`、`plot_taxa_boxplot()` |
-| 饼图与圆形打包图 | `plot_pie()`、`plot_circlepack()` |
-| alpha/beta diversity | `calcu_alpha()`、`plot_alpha()`、`calcu_distance()`、`calcu_beta()` |
-| 稀释与 rank abundance | `calcu_specaccum()`、`plot_specaccum()`、`calcu_rankabund()`、`plot_rankabund()` |
-| PCA/PCoA/NMDS | `calcu_pca()`、`plot_pca()`、`plot_pcoa()`、`plot_nmds()` |
-| 其他降维与约束排序 | `plot_dbrda()`、`plot_tsne()`、`plot_umap()`、`plot_pls()`、`plot_opls()` |
-| 差异分析 | `difference_analysis()`、`calcu_diff_profile()`、`calcu_stamp()`、`plot_stamp()` |
-| 相关性与网络 | `calcu_correlation()`、`tidy_correlation()`、`get_nwk_attr()`、`calcu_men()` |
-| Mantel 分析 | `calcu_mantel()`、`plot_mantel_lower()`、`plot_mantel_upper()` |
-| ROC | `calcu_feature_auc()`、`plot_roc()`、`plot_roc_multiple()` |
-| LASSO | `lasso_kfold()`、`lasso_next_validate()` |
-| Random forest | `rf_kfold()`、`rf_repeated_kfold()`、`rf_importance()`、`rf_next_validate()` |
-| SVM | `svm_base()`、`svm_kfold()`、`svm_next_validate()` |
-| 批次效应 | `remove_batch_combat()`、`remove_batch_limma()` |
-| RNA-seq count | `rc2tpm()`、`rc2fpkm()`、`rc2rpm()` |
-| 单细胞与空间转录组 | `scrna_marker_match()`、`scrna_expression_dotplot()`、`strna_rank_roi()`、`cellchat_run()` |
-| 宏基因组与代谢组 | `profile_kegg_trans()`、`tidy_lefse()`、`extract_hmdb_xrefs()` |
-| 调色板 | `pald()`、`palc()`、`pald_show()`、`palc_show()` |
+| 任务                  | 建议先看                                                                                                 |
+| --------------------- | -------------------------------------------------------------------------------------------------------- |
+| profile 转换          | `profile_trans_ra()`、`profile_trans_log2()`、`profile_trans_clr()`、`profile_trans_hellinger()` |
+| profile 筛选与统计    | `profile_filter()`、`profile_top_n()`、`profile_prevalence()`、`profile_statistics()`            |
+| 样本或 feature 汇总   | `profile_collapse()`、`profile_aggregate()`、`aggregate_df()`                                      |
+| taxonomy 与组成图     | `taxa_split()`、`taxa_trans()`、`plot_compos()`、`plot_taxa_boxplot()`                           |
+| 饼图与圆形打包图      | `plot_pie()`、`plot_circlepack()`                                                                    |
+| alpha/beta diversity  | `calcu_alpha()`、`plot_alpha()`、`calcu_distance()`、`calcu_beta()`                              |
+| 稀释与 rank abundance | `calcu_specaccum()`、`plot_specaccum()`、`calcu_rankabund()`、`plot_rankabund()`                 |
+| PCA/PCoA/NMDS         | `calcu_pca()`、`plot_pca()`、`plot_pcoa()`、`plot_nmds()`                                        |
+| 其他降维与约束排序    | `plot_dbrda()`、`plot_tsne()`、`plot_umap()`、`plot_pls()`、`plot_opls()`                      |
+| 差异分析              | `difference_analysis()`、`calcu_diff_profile()`、`calcu_stamp()`、`plot_stamp()`                 |
+| 相关性与网络          | `calcu_correlation()`、`tidy_correlation()`、`get_nwk_attr()`、`calcu_men()`                     |
+| Mantel 分析           | `calcu_mantel()`、`plot_mantel_lower()`、`plot_mantel_upper()`                                     |
+| ROC                   | `calcu_feature_auc()`、`plot_roc()`、`plot_roc_multiple()`                                         |
+| LASSO                 | `lasso_kfold()`、`lasso_next_validate()`                                                             |
+| Random forest         | `rf_kfold()`、`rf_repeated_kfold()`、`rf_importance()`、`rf_next_validate()`                     |
+| SVM                   | `svm_base()`、`svm_kfold()`、`svm_next_validate()`                                                 |
+| 批次效应              | `remove_batch_combat()`、`remove_batch_limma()`                                                      |
+| RNA-seq count         | `rc2tpm()`、`rc2fpkm()`、`rc2rpm()`                                                                |
+| 单细胞与空间转录组    | `scrna_marker_match()`、`scrna_expression_dotplot()`、`strna_rank_roi()`、`cellchat_run()`       |
+| 宏基因组与代谢组      | `profile_kegg_trans()`、`tidy_lefse()`、`extract_hmdb_xrefs()`                                     |
+| 调色板                | `pald()`、`palc()`、`pald_show()`、`palc_show()`                                                 |
 
 完整的领域分类见 [FUNCTION_REFERENCE.md](FUNCTION_REFERENCE.md)。准确的参数、默认值、
 返回结构和边界条件以函数帮助为准：
@@ -183,10 +183,7 @@ mengr_config()
 帮助文档写在 `R/` 源码的 Roxygen 注释中，不直接修改 `man/*.Rd`。重新生成帮助：
 
 ```r
-roxygen2::roxygenise(
-  ".",
-  roclets = c("collate", "namespace", "rd")
-)
+roxygen2::roxygenise(".", roclets = c("collate", "namespace", "rd"))
 ```
 
 运行源码级检查：

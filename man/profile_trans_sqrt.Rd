@@ -2,7 +2,7 @@
 % Please edit documentation in R/profile-process.R
 \name{profile_trans_sqrt}
 \alias{profile_trans_sqrt}
-\title{Profile Trans Sqrt utility}
+\title{Square-root transformation of a feature profile}
 \usage{
 profile_trans_sqrt(profile, digits = NULL)
 }
@@ -15,5 +15,6 @@ profile_trans_sqrt(profile, digits = NULL)
 A feature-by-sample data frame after square-root transformation.
 }
 \description{
-Profile Trans Sqrt utility
+Applies an element-wise square-root transformation to a
+feature-by-sample profile.
 }

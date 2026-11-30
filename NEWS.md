@@ -1,3 +1,16 @@
+# Development notes (2026-10-29)
+
+- `scrna_module_score()`：修正未定义的 `marker_sets` 引用，明确调用
+  `Seurat::AddModuleScore()`；重复计算覆盖同名 score 列，避免重复列名。
+  少于两个匹配基因的模块仍跳过，但现在给出警告而不再误报成功。
+- `scrna_module_violin_plots()`：补齐命名空间；带名称的细胞身份按细胞名对齐，
+  检查 score 列；仅移除结尾的 `_score`。
+- 上述两个模块函数补充英文帮助并导出；保留 `active.ident` 参数以避免接口改名。
+- `scrna_reduction_plot()`：明确使用 `stats::median()`。
+- `plot_boxplot()`：移除不存在的 `y_from_zero` 参数说明，说明统计比较范围。
+- profile 转换保留当前算法，补充相对丰度转换的缺失值处理说明。
+- 整理所改文件的日期记录、缩进和调色板空格；版本保持 `0.0.3`。
+
 # mengr 0.0.3
 
 ## 包名与版本

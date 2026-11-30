@@ -2,22 +2,26 @@
 % Please edit documentation in R/profile-process.R
 \name{profile_trans_ra}
 \alias{profile_trans_ra}
-\title{Profile Trans Ra utility}
+\title{Relative-abundance transformation of a feature profile}
 \usage{
 profile_trans_ra(profile, base = 100, digits = 8, remove_empty = FALSE)
 }
 \arguments{
 \item{profile}{A feature-by-sample numeric matrix-like object.}
 
-\item{base}{Scaling constant used for relative-abundance output.}
+\item{base}{Scaling constant. Use \code{base = 1} for relative abundance and
+\code{base = 100} for percentage.}
 
 \item{digits}{Optional number of decimal digits retained.}
 
-\item{remove_empty}{Whether to remove samples whose total abundance is zero.}
+\item{remove_empty}{Whether all-zero features and samples are removed.}
 }
 \value{
 A feature-by-sample relative-abundance or percentage data frame.
 }
 \description{
-Profile Trans Ra utility
+Converts a feature-by-sample abundance profile to relative abundance or
+percentage by normalizing each sample by its total abundance.
+Sample totals omit missing values. Missing or non-finite transformed values,
+including values in zero-total samples, are returned as zero.
 }
