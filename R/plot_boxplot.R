@@ -80,13 +80,13 @@
 #' @export
 
 plot_boxplot <- function(
-    data, x, y, fill = x, palette = NULL,
-    overall_method = c("none", "anova", "kruskal.test"),
-    pairwise_method = c("none", "t.test", "wilcox.test"),
-    comparisons = NULL, overall_args = list(), pairwise_args = list(),
-    add_points = TRUE, point_size = 3, point_width = .15,
-    point_fill = "white", box_width = .65, show_legend = FALSE, 
-    title = NULL, xlab = NULL, ylab = NULL, expand_y = 0, ...
+  data, x, y, fill = x, palette = NULL,
+  overall_method = c("none", "anova", "kruskal.test"),
+  pairwise_method = c("none", "t.test", "wilcox.test"),
+  comparisons = NULL, overall_args = list(), pairwise_args = list(),
+  add_points = TRUE, point_size = 3, point_width = .15,
+  point_fill = "white", box_width = .65, show_legend = FALSE, 
+  title = NULL, xlab = NULL, ylab = NULL, expand_y = 0, ...
 ) {
   # 1. Prepare plotting data
   ## match.arg() 从指定选项中选择统计方法，默认使用第一个选项

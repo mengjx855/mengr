@@ -1,9 +1,11 @@
-#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20220914, 20261116 ####
+#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20220914, 20261211 ####
 
 # 20250405: Update some parameters.
 # 20260916: Standardize script metadata, function sections,
 #           documentation, and naming style.
 # 20261103: Reuse calcu_metafor() and add feature-level BH adjustment.
+# 20261211: Support meta-analysis with a shared control group
+#           using variance-covariance matrices and metafor::rma.mv().
 
 # Method description:
 # For each case-control comparison, feature-level effect sizes were
@@ -21,8 +23,12 @@
 # 参考：
 #   https://www.programmingr.com/tutorial/arcsine-transformation/
 #   https://bookdown.org/robcrystalornelas/meta-analysis_of_ecological_data/#recommended-citation
+#   https://metafor-project.org/doku.php/analyses:gleser2009
+#   https://jepusto.com/posts/correlations-between-smds/s/
+#   https://doi.org/10.1890/11-0423.1
+#   https://metafor-project.org/doku.php/tips:i2_multilevel_multivariate
 
-#### calcu_metafor 20261116 ####
+#### calc_metafor 20261116 ####
 
 # 针对单个指标进行 Meta-analysis
 # 输入数据：
@@ -59,9 +65,9 @@
 #'   heterogeneity statistics, and study-level effects when requested.
 #' @export
 
-calcu_metafor <- function(
-    data, measure = "SMD", method = "REML",
-    simplify = FALSE, quiet = FALSE, ...
+calc_metafor <- function(
+  data, measure = "SMD", method = "REML",
+  simplify = FALSE, quiet = FALSE, ...
 ) {
   measure <- match.arg(measure, c("SMD", "MD", "ROM"))
   method <- match.arg(
@@ -174,7 +180,7 @@ calcu_metafor <- function(
   result
 }
 
-#### calcu_metafor_profile 20261103 ####
+#### calc_metafor_profile 20261103 ####
 
 # 多 feature Meta-analysis，比较多个队列中 case vs control 的效应方向。
 #
@@ -253,7 +259,7 @@ calcu_metafor <- function(
 #'   when simplify = FALSE.
 #' @export
 
-calcu_metafor_profile <- function(
+calc_metafor_profile <- function(
   data, sample_col = "sample", group_col = "group",
   proj_col = "proj", comparison = c("Case", "Control"),
   measure = "SMD", method = "REML", simplify = FALSE, 

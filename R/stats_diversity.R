@@ -272,7 +272,7 @@ calc_distance <- function(
 #' @export
 
 calc_beta <- function(
-    distance, sample_meta, sample_col = "sample", group_col = "group"
+  distance, sample_meta, sample_col = "sample", group_col = "group"
 ) {
   # 1. Prepare distance and metadata
   .check_columns(
@@ -881,6 +881,7 @@ plot_pairwise_anosim <- function(data, group_level = NULL, ...) {
 # permutations: 置换检验的置换次数
 # type        : 组中心类型，median 或 centroid
 # bias_adjust : 是否执行小样本偏倚校正
+# seed        : 设置随机种子
 # ...         : 传递给 calc_distance() 的额外参数
 #
 # 使用 vegan::betadisper() 计算各样本到对应组中心的距离。
@@ -902,6 +903,7 @@ plot_pairwise_anosim <- function(data, group_level = NULL, ...) {
 #' @param permutations Number of permutations used for testing.
 #' @param type Group center type: "median" or "centroid".
 #' @param bias_adjust Whether to apply the small-sample bias correction.
+#' @param seed set seed permutations.
 #' @param ... Additional arguments passed to `calc_distance()`.
 #' @return A list containing the fitted betadisper object,
 #'   aligned metadata, permutation test, ANOVA, Tukey test,
@@ -913,7 +915,7 @@ calc_betadisper <- function(
   sample_col = "sample", group_col = "group",
   group_level = NULL, dist_method = "bray",
   permutations = 999, type = c("median", "centroid"),
-  bias_adjust = FALSE, ...
+  seed = 2026, bias_adjust = FALSE, ...
 ) {
   # 1. Prepare distance
   type <- match.arg(type)
@@ -975,6 +977,7 @@ calc_betadisper <- function(
   )
   
   # 4. Perform statistical tests
+  set.seed(seed)
   permutest <- vegan::permutest(
     betadisper, permutations = permutations, pairwise = TRUE
   )
@@ -993,7 +996,7 @@ calc_betadisper <- function(
   # 6. Format output
   result <- list(
     object = betadisper,
-    group = meta,
+    sample_meta = meta,
     permutest = permutest,
     anova = anova_test,
     tukey = tukey_test,
@@ -1038,13 +1041,12 @@ calc_betadisper <- function(
 #' @export
 
 plot_betadisper <- function(
-    result, group_color = NULL, title = NULL, subtitle = NULL,
-    show_grid = FALSE, ...
+  result, group_color = NULL, title = NULL, subtitle = NULL,
+  show_grid = FALSE, ...
 ) {
   # 1. Prepare plotting data
   dist_df <- result$dist_data
   group_level <- levels(dist_df$group)
-  
   group_color <- .resolve_group_colors(group_level, group_color)
   
   # 2. Prepare statistical annotation
@@ -1085,13 +1087,13 @@ plot_betadisper <- function(
   p <- ggpubr::ggboxplot(
     dist_df,
     x = "group", y = "value", fill = "group", legend = "none", 
-    palette = group_color, xlab = "", ylab = ylab, 
-    outlier.shape = NA, title = title, subtitle = subtitle
+    palette = group_color, xlab = "", ylab = ylab, outlier.shape = NA
   ) +
     ggplot2::geom_jitter(
-      size = 2.8, width = .25, fill = "white", shape = 21, 
+      size = 3, width = .25, fill = "white", shape = 21, 
       color = "black", show.legend = FALSE
     ) +
+    ggplot2::labs(title = title, subtitle = subtitle) +
     ggplot2::theme(
       axis.ticks.length = grid::unit(2, "mm"),
       plot.title = ggplot2::element_text(hjust = .5, face = "bold"),
@@ -1138,7 +1140,7 @@ plot_betadisper <- function(
 #' @return A numeric PERMANOVA R-squared value.
 #' @export
 
-calc_adonis_r2 <- function(distance, group_label) {
+calc_adonis_r2 <- function(distance, group_labels) {
   # 1. Prepare distance and group labels
   dist_mat <- as.matrix(distance)
 

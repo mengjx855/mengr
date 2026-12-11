@@ -1,60 +1,68 @@
-#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20250307, 20261129 ####
+#### Jin-Xin Meng, jinxmeng@zju.edu.cn, 20221001, 20261129 ####
 
+# 20221001: add support for different distance methods.
+# 20231204: update functions and deprecate check_file_name().
+# 20250107: add sample labels, legends, and grid options.
 # 20250417: delegate ordination visualization to plot_dim().
-# 20251129: consider adding ANOSIM to NMDS.
-# 20260419: update ANOSIM input to use distance matrices.
-# 20260827: update NMDS analysis and visualization.
-# 20260916: standardize documentation and function style.
+# 20250418: add plot_pcoa_box().
+# 20250617: add calc_adonis_r2().
+# 20250701: update calc_betadisper().
+# 20251111: add Hellinger transformation before distance calculation.
+# 20251116: use labels() to retrieve distance matrix sample identifiers.
+# 20260527: update PCoA-related functions.
+# 20260819: move non-PCoA functions to diversity.R.
+# 20260916: standardize documentation and variable naming.
 # 20260923: clarify metadata argument names.
-# 20261129: add calc_nmds(), reuse calc_distance() and plot_dim(),
-#           and standardize function and parameter names.
+# 20261129: reuse calc_distance() and plot_dim(), simplify plotting
+#           arguments, and standardize function and parameter names.
 
-#### calc_nmds 20261129 ####
 
-# 根据丰度表或距离矩阵计算 NMDS
+#### calc_pcoa 20261129 ####
+
+# 根据丰度表或距离矩阵计算 PCoA
 #
-# profile     : 行为 feature、列为 sample 的丰度表
-# distance    : 已计算的距离矩阵或 dist 对象，优先于 profile
-# sample_meta : 样本分组信息表
-# sample_col  : 样本 ID 列名
-# group_col   : 样本分组列名
-# n_dim       : NMDS 降维维度
-# dist_method : 距离计算方法
-# prefix      : 坐标轴名称前缀，NULL 使用 NMDS
-# anosim      : 是否执行 ANOSIM
-# permutations: ANOSIM 置换次数
-# trymax      : NMDS 最大随机起始尝试次数
-# ...         : 传递给 calc_distance() 的额外参数
+# profile       : 行为 feature、列为 sample 的丰度表
+# distance      : 已计算的距离矩阵或 dist 对象，优先于 profile
+# sample_meta   : 样本分组信息表
+# sample_col    : 样本 ID 列名
+# group_col     : 样本分组列名
+# n_dim         : 输出的 PCoA 坐标轴数量
+# cumulative_var: 累积解释度阈值，范围 (0, 100]
+# dist_method   : 距离计算方法
+# permanova     : 是否执行 PERMANOVA
+# permutations  : PERMANOVA 置换次数
+# ...           : 传递给 calc_distance() 的额外参数
 #
-# 使用 vegan::metaMDS() 完成 NMDS 降维。
-# 使用 vegan::anosim() 检验组间群落结构差异。
-# 返回降维坐标、距离矩阵、Stress 及可选的 ANOSIM 结果。
+# 特征值解释度以全部正特征值之和作为分母。
+# cumulative_var 非 NULL 时，根据累积解释度确定输出轴数。
+# 返回降维坐标、距离矩阵、特征值解释度及可选的 PERMANOVA 结果。
 
-#' @title Calculate Non-metric Multidimensional Scaling
-#' @description Perform non-metric multidimensional scaling (NMDS)
+#' @title Calculate Principal Coordinates Analysis
+#' @description Perform principal coordinates analysis (PCoA)
 #'   from a feature abundance profile or a precomputed distance
-#'   matrix, with optional analysis of similarities (ANOSIM).
+#'   matrix, with optional PERMANOVA.
 #' @param profile A feature-by-sample numeric matrix or data frame.
 #' @param distance A precomputed distance matrix or dist object.
 #'   Takes precedence over profile.
-#' @param sample_meta Sample metadata required when anosim = TRUE.
+#' @param sample_meta Sample metadata required when permanova = TRUE.
 #' @param sample_col Column containing sample identifiers.
 #' @param group_col Column containing sample groups.
-#' @param n_dim Number of NMDS dimensions.
+#' @param n_dim Number of principal coordinate axes retained.
+#' @param cumulative_var Optional cumulative explained-variance
+#'   threshold expressed as a percentage.
 #' @param dist_method Distance calculation method.
-#' @param prefix Coordinate axis prefix. NULL uses "NMDS".
-#' @param anosim Whether to perform ANOSIM.
-#' @param permutations Number of permutations used for ANOSIM.
-#' @param trymax Maximum number of random starts attempted by NMDS.
+#' @param permanova Whether to perform PERMANOVA.
+#' @param permutations Number of permutations used for PERMANOVA.
 #' @param ... Additional arguments passed to `calc_distance()`.
-#' @return A list containing sample coordinates, distances, stress,
-#'   the fitted NMDS object, and optional ANOSIM results.
+#' @return A list containing sample coordinates, distances,
+#'   eigenvalue percentages, axis labels, and optional PERMANOVA results.
 #' @export
-calc_nmds <- function(
+
+calc_pcoa <- function(
   profile = NULL, distance = NULL, sample_meta = NULL,
   sample_col = "sample", group_col = "group", n_dim = 2,
-  dist_method = "bray", prefix = NULL,
-  anosim = FALSE, permutations = 999, trymax = 100, ...
+  cumulative_var = NULL, dist_method = "bray", 
+  permanova = FALSE, permutations = 999, ...
 ) {
   # 1. Prepare distance
   if (is.null(distance)) {
@@ -71,41 +79,73 @@ calc_nmds <- function(
   
   n_sample <- attr(distance, "Size")
   
-  if (n_sample <= n_dim) {
-    stop("The number of samples must exceed the NMDS dimensionality.")
+  if (n_sample < 2L) {
+    stop("PCoA requires at least two samples.")
   }
   
-  # 2. Perform NMDS
-  nmds <- vegan::metaMDS(
-    distance, k = n_dim, trace = 0, trymax = trymax
+  # 2. Perform PCoA
+  # 指定累积解释度时，计算全部可用坐标轴
+  if (is.null(cumulative_var)) {
+    k <- min(n_dim, n_sample - 1L)
+  } else {
+    if (cumulative_var <= 0 || cumulative_var > 100) {
+      stop("cumulative_var must be within (0, 100].")
+    }
+    
+    k <- n_sample - 1L
+  }
+  
+  pcoa <- stats::cmdscale(distance, k = k, eig = TRUE)
+  
+  # 3. Calculate eigenvalue percentages
+  eig <- pcoa$eig
+  positive_eig <- eig[eig > 0]
+  
+  if (length(positive_eig) == 0L) {
+    stop("No positive eigenvalues were obtained from PCoA.")
+  }
+  
+  pcoa_eig <- eig / sum(positive_eig) * 100
+  
+  # 根据累积解释度确定输出轴数
+  if (!is.null(cumulative_var)) {
+    cumulative_pct <- cumsum(positive_eig) /
+      sum(positive_eig) * 100
+    
+    n_dim <- if (cumulative_var == 100) {
+      length(positive_eig)
+    } else {
+      which(cumulative_pct >= cumulative_var)[1]
+    }
+  }
+  
+  n_dim <- min(n_dim, ncol(pcoa$points))
+  
+  # 4. Prepare sample coordinates
+  axis_names <- paste0("PCoA", seq_len(n_dim))
+  
+  pcoa_points <- data.frame(
+    pcoa$points[, seq_len(n_dim), drop = FALSE],
+    check.names = FALSE
   )
   
-  # 3. Prepare sample coordinates
-  if (is.null(prefix)) prefix <- "NMDS"
+  colnames(pcoa_points) <- axis_names
   
-  nmds_points <- data.frame(
-    nmds$points, check.names = FALSE
-  )
-  
-  axis_names <- paste0(prefix, seq_len(ncol(nmds_points)))
-  
-  colnames(nmds_points) <- axis_names
-  
-  nmds_points <- nmds_points |>
+  pcoa_points <- pcoa_points |>
     tibble::rownames_to_column("sample")
   
   result <- list(
-    point = nmds_points,
-    dist = distance,
-    stress = nmds$stress,
-    nmds = nmds,
-    stress_lab = bquote("Stress =" ~ .(round(nmds$stress, 4)))
+    point = pcoa_points, dist = distance,
+    n_dim = n_dim, eigenvalue = pcoa_eig,
+    eig_lab = paste0(
+      axis_names, " (", round(pcoa_eig[seq_len(n_dim)], 2), "%)"
+    )
   )
   
-  # 4. Perform ANOSIM
-  if (isTRUE(anosim)) {
+  # 5. Perform PERMANOVA
+  if (isTRUE(permanova)) {
     if (is.null(sample_meta)) {
-      stop("sample_meta is required when anosim = TRUE.")
+      stop("sample_meta is required when permanova = TRUE.")
     }
     
     .check_columns(
@@ -127,13 +167,13 @@ calc_nmds <- function(
       stop("Sample metadata does not match the distance matrix.")
     }
     
-    anosim_result <- vegan::anosim(
-      distance, grouping = meta$group,
-      permutations = permutations
+    adonis <- vegan::adonis2(
+      distance ~ group, data = meta, permutations = permutations
     )
     
-    r <- unname(anosim_result$statistic)
-    pval <- anosim_result$signif
+    r2 <- adonis$R2[1]
+    r2adj <- calc_adjusted_r2(adonis)
+    pval <- adonis$`Pr(>F)`[1]
     
     # 构建用于绘图的统计标签
     plab <- if (is.na(pval)) {
@@ -145,11 +185,12 @@ calc_nmds <- function(
     }
     
     result[["group"]] <- meta
-    result[["anosim"]] <- anosim_result
-    result[["anosim_r"]] <- r
-    result[["anosim_pval"]] <- pval
-    result[["anosim_lab"]] <- bquote(
-      "ANOSIM: " * R == .(round(r, 4)) ~ "," ~ .(plab)
+    result[["adonis2"]] <- adonis
+    result[["adonis2_r2"]] <- r2
+    result[["adonis2_r2adj"]] <- r2adj
+    result[["adonis2_pval"]] <- pval
+    result[["adonis2_lab"]] <- bquote(
+      "PERMANOVA: " * R^2 == .(round(r2, 4)) ~ "," ~ .(plab)
     )
   }
   
@@ -157,9 +198,9 @@ calc_nmds <- function(
 }
 
 
-#### plot_nmds 20261129 ####
+#### plot_pcoa 20261129 ####
 
-# 绘制 NMDS 降维图
+# 绘制 PCoA 降维图
 #
 # profile     : 行为 feature、列为 sample 的丰度表
 # sample_meta : 样本分组信息表
@@ -174,24 +215,22 @@ calc_nmds <- function(
 # transform   : 丰度转换方法，NULL 表示不转换
 # title       : 图标题
 # subtitle    : 图副标题
-# xlab        : x 轴标题
-# ylab        : y 轴标题
+# xlab        : x 轴标题，默认显示第一轴解释度
+# ylab        : y 轴标题，默认显示第二轴解释度
 # legend_title: 图例标题
-# anosim      : 是否执行 ANOSIM
-# permutations: ANOSIM 置换次数
-# trymax      : NMDS 最大随机起始尝试次数
+# permanova   : 是否执行 PERMANOVA
+# permutations: PERMANOVA 置换次数
 # dist_args   : 传递给 calc_distance() 的额外参数
 # ...         : 传递给 plot_dim() 的绘图及主题参数
 #
 # 使用 calc_distance() 计算样本间距离。
-# 使用 calc_nmds() 完成降维及 ANOSIM。
+# 使用 calc_pcoa() 完成降维及 PERMANOVA。
 # 使用 plot_dim() 完成降维结果的可视化。
 
-#' @title Draw Non-metric Multidimensional Scaling Plots
-#' @description Perform non-metric multidimensional scaling
-#'   and visualize sample relationships with stress and optional
-#'   ANOSIM statistics.
-#' @inheritParams calc_nmds
+#' @title Draw Principal Coordinates Analysis Plots
+#' @description Perform principal coordinates analysis and visualize
+#'   sample relationships with optional PERMANOVA statistics.
+#' @inheritParams calc_pcoa
 #' @inheritParams calc_distance
 #' @inheritParams plot_dim
 #' @param keep_sample Optional sample identifiers retained for analysis.
@@ -199,12 +238,11 @@ calc_nmds <- function(
 #' @param dist_args Additional arguments passed to `calc_distance()`.
 #' @param ... Additional plotting and theme arguments passed to
 #'   `plot_dim()`.
-#' @return A ggplot object with plotting data, distances, stress,
-#'   the fitted NMDS object, and optional ANOSIM results retained
-#'   as attributes.
+#' @return A ggplot object with plotting data, distances, eigenvalue
+#'   percentages, and optional PERMANOVA results retained as attributes.
 #' @export
 
-plot_nmds <- function(
+plot_pcoa <- function(
   profile = NULL, sample_meta, distance = NULL,
   sample_col = "sample", group_col = "group",
   group_level = NULL, group_color = NULL,
@@ -212,7 +250,7 @@ plot_nmds <- function(
   dist_method = "bray", transform = "hellinger",
   title = NULL, subtitle = NULL,
   xlab = NULL, ylab = NULL, legend_title = NULL,
-  anosim = TRUE, permutations = 999, trymax = 100,
+  permanova = TRUE, permutations = 999,
   dist_args = list(), ...
 ) {
   # 1. Prepare sample metadata
@@ -261,7 +299,7 @@ plot_nmds <- function(
     )
     
     distance_label <- dist_method
-    
+
   } else {
     distance <- stats::as.dist(distance)
     distance_label <- attr(distance, "method")
@@ -277,16 +315,18 @@ plot_nmds <- function(
     }
   }
   
-  # 3. Perform NMDS and ANOSIM
-  nmds <- calc_nmds(
+  # 3. Perform PCoA and PERMANOVA
+  pcoa <- calc_pcoa(
     distance = distance, sample_meta = meta,
-    n_dim = 2, prefix = "X",
-    anosim = anosim, permutations = permutations,
-    trymax = trymax
+    n_dim = 2, permanova = permanova, permutations = permutations
   )
   
+  if (ncol(pcoa$point) < 3L) {
+    stop("Fewer than two positive PCoA axes were obtained.")
+  }
+  
   # 4. Prepare plotting data
-  plot_df <- nmds$point |>
+  plot_df <- pcoa$point |>
     dplyr::left_join(meta, by = "sample")
   
   # 设置分组展示顺序
@@ -303,31 +343,24 @@ plot_nmds <- function(
   plot_df$group <- factor(plot_df$group, levels = group_level)
   
   # 5. Prepare plot labels
-  if (is.null(xlab)) xlab <- "NMDS1"
-  if (is.null(ylab)) ylab <- "NMDS2"
+  if (is.null(xlab)) xlab <- pcoa$eig_lab[1]
+  if (is.null(ylab)) ylab <- pcoa$eig_lab[2]
   if (is.null(legend_title)) legend_title <- "Group"
-  
   if (is.null(title)) {
-    title <- if (is.null(distance_label)) { "NMDS" } else {
-      paste0(stringr::str_to_sentence(distance_label), "-distance NMDS")
+    title <- if (is.null(distance_label)) { "PCoA" } else {
+      paste0(stringr::str_to_sentence(distance_label), "-distance PCoA")
     }
   }
   
-  # 直接使用 calc_nmds() 生成的统计标签
-  if (is.null(subtitle)) {
-    subtitle <- nmds$stress_lab
-    
-    if (isTRUE(anosim)) {
-      subtitle <- bquote(
-        .(nmds$stress_lab) ~ "," ~ .(nmds$anosim_lab)
-      )
-    }
+  # 直接使用 calc_pcoa() 生成的 PERMANOVA 标签
+  if (isTRUE(permanova) && is.null(subtitle)) {
+    subtitle <- pcoa$adonis2_lab
   }
   
   # 6. Draw ordination plot
   # 保留默认绘图设置，允许用户通过 ... 覆盖
   plot_args <- utils::modifyList(
-    list(label_size = 2, aspect.ratio = 3 / 4),
+    list(label_size = 3, aspect.ratio = 3/4),
     list(...), keep.null = TRUE
   )
   
@@ -335,11 +368,8 @@ plot_nmds <- function(
     plot_dim,
     c(
       list(
-        data = plot_df,
-        group_level = group_level,
-        group_color = group_color,
-        title = title, subtitle = subtitle,
-        xlab = xlab, ylab = ylab,
+        data = plot_df, group_level = group_level, group_color = group_color,
+        title = title, subtitle = subtitle, xlab = xlab, ylab = ylab,
         legend_title = legend_title
       ),
       plot_args
@@ -348,12 +378,11 @@ plot_nmds <- function(
   
   # 7. Attach analysis results
   attr(p, "plot_df") <- plot_df
-  attr(p, "distance") <- nmds$dist
-  attr(p, "NMDS") <- nmds$nmds
-  attr(p, "stress") <- nmds$stress
+  attr(p, "distance") <- pcoa$dist
+  attr(p, "eigenvalue") <- pcoa$eigenvalue
   
-  if (isTRUE(anosim)) {
-    attr(p, "anosim") <- nmds$anosim
+  if (isTRUE(permanova)) {
+    attr(p, "adonis2") <- pcoa$adonis2
   }
   
   return(p)

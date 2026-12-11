@@ -181,3 +181,13 @@
   
   return(x)
 }
+
+#### .database_file 20261204 ####
+
+# 获取 mengr 包内置数据库文件路径
+# ...: database 目录下的文件或子目录名称
+
+.database_file <- function(...) {
+  system.file("database", ..., package = "mengr", mustWork = TRUE)
+}
+
