@@ -28,78 +28,234 @@
 #   https://doi.org/10.1890/11-0423.1
 #   https://metafor-project.org/doku.php/tips:i2_multilevel_multivariate
 
-#### calc_metafor 20261116 ####
+
+#### .calc_shared_effect 20261211 ####
+
+# 计算共享对照情况下的效应量及采样协方差矩阵
+#
+# data          : 已完成预处理的研究统计信息表
+# measure       : SMD / MD / ROM
+# shared_control: TRUE 或用于识别共享对照组的列名
+#
+# 同一共享对照组内的 m2、sd2、n2 必须一致。
+# 不同处理组及不同共享对照组之间假设相互独立。
+#
+# SMD 使用共同 pooled SD，假设总体方差相同。
+# SMD 和 ROM 的采样协方差采用近似公式。
+#
+# 返回：
+#   effect_df: 包含 yi 和 vi 的效应量信息表
+#   V        : sampling variance-covariance matrix
+
+.calc_shared_effect <- function(
+  data, measure, shared_control
+) {
+  # 1. Determine shared control groups
+  control_id <- if (isTRUE(shared_control)) {
+    rep("control", nrow(data))
+  } else {
+    .check_columns(data, shared_control, object = "data")
+    data[[shared_control]]
+  }
+  
+  if (anyNA(control_id)) {
+    stop("Missing shared control identifiers.")
+  }
+  
+  effect_df <- data
+  effect_df$yi <- NA_real_
+  
+  V <- matrix(0, nrow(data), nrow(data))
+  
+  # 2. Calculate effect sizes and covariance matrix
+  for (idx in split(seq_len(nrow(data)), control_id, drop = TRUE)) {
+    x <- data[idx, , drop = FALSE]
+    k <- nrow(x)
+    
+    if (nrow(unique(x[c("m2", "sd2", "n2")])) != 1L) {
+      stop("Control statistics must be identical within each group.")
+    }
+    
+    # 2.1 Independent comparison
+    if (k == 1L) {
+      if (measure == "SMD" && x$sd1 == 0 && x$sd2 == 0) next
+      
+      effect_x <- metafor::escalc(
+        measure = measure, data = x,
+        m1i = m1, m2i = m2,
+        sd1i = sd1, sd2i = sd2,
+        n1i = n1, n2i = n2
+      )
+      
+      effect_df$yi[idx] <- effect_x$yi
+      V[idx, idx] <- effect_x$vi
+      
+      next
+    }
+    
+    mc <- x$m2[1]
+    sc <- x$sd2[1]
+    nc <- x$n2[1]
+    
+    # 2.2 Mean difference
+    if (measure == "MD") {
+      yi <- x$m1 - mc
+      v <- matrix(sc^2 / nc, k, k)
+      diag(v) <- diag(v) + x$sd1^2 / x$n1
+    }
+    
+    # 2.3 Standardized mean difference
+    if (measure == "SMD") {
+      df <- sum(x$n1 - 1) + nc - 1
+      
+      # Common pooled variance
+      sp2 <- (sum((x$n1 - 1) * x$sd1^2) + (nc - 1) * sc^2) / df
+      
+      if (!is.finite(sp2) || sp2 <= 0) next
+      
+      d <- (x$m1 - mc) / sqrt(sp2)
+      
+      # Hedges' small-sample correction
+      J <- exp(lgamma(df / 2) - 0.5 * log(df / 2) - lgamma((df - 1) / 2))
+      
+      yi <- J * d
+      
+      # Approximate sampling covariance
+      v <- matrix(1 / nc, k, k) + outer(d, d) / (2 * df)
+      diag(v) <- diag(v) + 1 / x$n1
+      v <- J^2 * v
+    }
+    
+    # 2.4 Log response ratio
+    if (measure == "ROM") {
+      yi <- log(x$m1 / mc)
+      v <- matrix(sc^2 / (nc * mc^2), k, k)
+      diag(v) <- diag(v) + x$sd1^2 / (x$n1 * x$m1^2)
+    }
+    
+    effect_df$yi[idx] <- yi
+    V[idx, idx] <- v
+  }
+  
+  # 3. Format output
+  effect_df$vi <- diag(V)
+  result <- list(
+    effect_df = effect_df,
+    V = V
+  )
+  
+  return(result)
+}
+
+
+#### calc_metafor 20261211 ####
 
 # 针对单个指标进行 Meta-analysis
+#
 # 输入数据：
-#   name : 研究或队列名称
+#   name : 研究、队列或比较组名称
 #   m1   : 第 1 组均值（case / treatment）
 #   sd1  : 第 1 组标准差
 #   n1   : 第 1 组样本量
 #   m2   : 第 2 组均值（control）
 #   sd2  : 第 2 组标准差
 #   n2   : 第 2 组样本量
+#
 # measure:
-#   "SMD" : 标准化均数差，采用 Hedges' g
-#   "MD"  : 均数差，estimate = m1 - m2
-#   "ROM" : 对数均值比，estimate = log(m1 / m2)
+#   "SMD": 标准化均数差，采用 Hedges' g
+#   "MD" : 均数差，estimate = m1 - m2
+#   "ROM": 对数均值比，estimate = log(m1 / m2)
+#
 # method:
-#   "REML": 随机效应模型，限制最大似然估计 tau^2
+#   "REML": 随机效应模型，限制最大似然估计 tau²
 #   "FE"  : 固定效应模型
+#   其他方法参见 metafor::rma()。
+#
 # simplify:
-#   TRUE  : 只返回汇总结果
-#   FALSE : 返回每项研究的 yi、vi 及汇总结果
+#   TRUE : 只返回汇总结果
+#   FALSE: 返回每项比较的 yi、vi 及汇总结果
+#
+# quiet:
+#   是否关闭本函数产生的消息及警告
+#
+# shared_control:
+#   FALSE : 各比较相互独立
+#   TRUE  : 所有比较共享同一个对照组
+#   字符串: 指定用于识别共享对照组的列名
+#
 # estimate > 0 表示第 1 组更高，反之第 2 组更高。
 # ROM 可通过 exp(estimate) 恢复为均值比。
 
 #' @title Meta-analysis for a Single Feature
-#' @description Calculate study-level effect sizes and pooled effects
-#'   using the metafor package.
-#' @param data A data frame containing name, m1, sd1, n1, m2, sd2, and n2.
+#' @description Calculate study-level effect sizes and pooled
+#'   effects using independent or shared-control meta-analysis.
+#' @param data A data frame containing name, m1, sd1, n1,
+#'   m2, sd2, and n2.
 #' @param measure Effect-size measure: "SMD", "MD", or "ROM".
-#' @param method Estimation method passed to metafor::rma().
+#' @param method Estimation method for meta-analysis.
+#'   Shared-control analysis supports REML, ML, and FE.
 #' @param simplify Whether to return only the pooled result.
-#' @param quiet Whether to suppress messages and warnings from this function.
-#' @param ... Additional arguments passed to metafor::rma().
-#' @return A data frame containing pooled effects, confidence intervals,
-#'   heterogeneity statistics, and study-level effects when requested.
+#' @param quiet Whether to suppress messages and warnings
+#'   generated by this function.
+#' @param shared_control FALSE for independent comparisons,
+#'   TRUE for a single shared control group, or a column name
+#'   identifying shared control groups.
+#' @param ... Additional arguments passed to `metafor::rma()`
+#'   or `metafor::rma.mv()`. Only intercept-only models
+#'   without additional subsetting or custom weights are supported.
+#' @details Shared-control analyses account for sampling covariance
+#'   among effect sizes. SMD uses a common pooled standard deviation
+#'   within each shared-control block and assumes homogeneous
+#'   population variances. SMD and ROM sampling covariances are
+#'   approximate. Random-effects models assume independent true
+#'   effects across comparisons.
+#' @return A data frame containing pooled effects, confidence
+#'   intervals, heterogeneity statistics, and individual effects
+#'   when requested. For shared-control analyses, the sampling
+#'   covariance matrix is retained in the V attribute.
 #' @export
 
 calc_metafor <- function(
   data, measure = "SMD", method = "REML",
-  simplify = FALSE, quiet = FALSE, ...
+  simplify = FALSE, quiet = FALSE,
+  shared_control = FALSE, ...
 ) {
   measure <- match.arg(measure, c("SMD", "MD", "ROM"))
   method <- match.arg(
     method, c("REML", "ML", "DL", "HE", "SJ", "EB", "PM", "FE")
   )
   
+  shared <- !identical(shared_control, FALSE)
+  
+  if (shared && !method %in% c("REML", "ML", "FE")) {
+    stop("Shared-control analysis supports REML, ML and FE only.")
+  }
+  
   # 1. Prepare data
   data <- data.frame(data, check.names = FALSE)
   
   required_cols <- c("name", "m1", "sd1", "n1", "m2", "sd2", "n2")
-  
-  if (!all(required_cols %in% names(data))) {
-    stop("data must contain: ", paste(required_cols, collapse = ", "))
-  }
+  .check_columns(data, required_cols, object = "data")
   
   # 2. Prepare study statistics
   data <- data |>
     dplyr::mutate(
       dplyr::across(
         dplyr::all_of(required_cols[-1]),
-        \(x) suppressWarnings(as.numeric(x))
+        \(x) suppressWarnings(
+          as.numeric(if (is.factor(x)) as.character(x) else x)
+        )
       )
     ) |>
     dplyr::filter(
       n1 >= 2, n2 >= 2,
+      is.finite(n1), is.finite(n2),
       is.finite(m1), is.finite(m2),
       is.finite(sd1), is.finite(sd2),
       sd1 >= 0, sd2 >= 0
     )
   
-  # SMD 需要有效的组内标准差；ROM 需要两组均值为正
-  if (measure == "SMD") {
+  if (measure == "SMD" && !shared) {
     data <- data |>
       dplyr::filter(sd1 > 0 | sd2 > 0)
   }
@@ -115,50 +271,103 @@ calc_metafor <- function(
   }
   
   # 3. Calculate study-level effect sizes
-  effect_df <- metafor::escalc(
-    measure = measure, data = data, append = TRUE,
-    m1i = m1, m2i = m2,
-    sd1i = sd1, sd2i = sd2,
-    n1i = n1, n2i = n2
-  ) |>
-    dplyr::filter(is.finite(yi), is.finite(vi), vi > 0)
+  if (!shared) {
+    effect_df <- metafor::escalc(
+      measure = measure, data = data, append = TRUE,
+      m1i = m1, m2i = m2,
+      sd1i = sd1, sd2i = sd2,
+      n1i = n1, n2i = n2
+    )
+    
+  } else {
+    effect <- .calc_shared_effect(data, measure, shared_control)
+    effect_df <- effect$effect_df
+    V <- effect$V
+  }
   
-  if (nrow(effect_df) == 0L) {
+  keep <- with(effect_df, is.finite(yi) & is.finite(vi) & vi > 0)
+  
+  effect_df <- effect_df[keep, , drop = FALSE]
+  k <- nrow(effect_df)
+  
+  if (k == 0L) {
     if (!quiet) warning("No valid effect sizes were calculated.")
     return(data.frame())
   }
   
+  if (shared) {
+    V <- V[keep, keep, drop = FALSE]
+    dimnames(V) <- list(
+      as.character(effect_df$name),
+      as.character(effect_df$name)
+    )
+  }
+  
   # 4. Meta-analysis
-  fit <- tryCatch(
-    metafor::rma(
-      yi = yi, vi = vi, data = effect_df, method = method,
-      control = list(stepadj = 0.5, maxiter = 10000), ...
-    ),
-    error = function(e) {
-      if (!quiet) {
-        warning("Meta-analysis failed: ", conditionMessage(e))
-      }
-      NULL
+  use_mv <- shared && k > 1L
+  
+  fit <- tryCatch({
+    if (!use_mv) {
+      metafor::rma(
+        yi = yi, vi = vi, data = effect_df, method = method,
+        control = list(stepadj = 0.5, maxiter = 10000), ...
+      )
+    } else {
+      chol(V)
+      model_df <- effect_df
+      model_df$.effect_id <- seq_len(k)
+      metafor::rma.mv(
+        yi = yi, V = V, data = model_df,
+        random = if (method == "FE") NULL else ~ 1 | .effect_id,
+        method = method, ...
+      )
     }
-  )
+  }, error = function(e) {
+    if (!quiet) {
+      warning("Meta-analysis failed: ", conditionMessage(e))
+    }
+    NULL
+  })
   
   if (is.null(fit)) {
     return(data.frame())
   }
   
-  # 5. Extract results
+  if (!isTRUE(fit$int.only) || fit$k != k) {
+    stop("Only intercept-only models without additional subsetting are supported.")
+  }
+  
+  # 5. Heterogeneity statistics
+  if (!use_mv) {
+    tau2 <- as.numeric(fit$tau2)
+    I2 <- as.numeric(fit$I2)
+    
+  } else {
+    tau2 <- if (method == "FE") 0 else fit$sigma2[1]
+    
+    # Generalized I2 for correlated effect sizes
+    W <- chol2inv(chol(V))
+    P <- W - outer(rowSums(W), colSums(W)) / sum(W)
+    vt <- (k - 1) / sum(diag(P))
+    I2 <- 100 * tau2 / (tau2 + vt)
+  }
+  
+  # 6. Extract results
   summary_df <- data.frame(
-    measure = measure,                            # 效应值类型
-    model = if (method == "FE") "FE" else "RM",   # Meta-analysis 模型
-    method_tau2 = method,                         # tau² 估计方法
-    tau2 = as.numeric(fit$tau2),                  # 研究间方差
-    I2 = round(fit$I2, 2),                        # 异质性比例 (%)
-    Q = as.numeric(fit$QE),                       # Cochran's Q
-    Q_pval = as.numeric(fit$QEp),                 # 异质性检验 P 值
-    estimate = as.numeric(fit$beta),              # 汇总效应值
-    ci_lb = as.numeric(fit$ci.lb),                # 95% CI 下限
-    ci_ub = as.numeric(fit$ci.ub),                # 95% CI 上限
-    pval = as.numeric(fit$pval)                   # 汇总效应 P 值
+    measure = measure,
+    model = if (method == "FE") "FE" else "RM",
+    method_tau2 = method,
+    tau2 = tau2,
+    I2 = round(I2, 2),
+    Q = as.numeric(fit$QE),
+    Q_pval = as.numeric(fit$QEp),
+    estimate = as.numeric(fit$beta),
+    ci_lb = as.numeric(fit$ci.lb),
+    ci_ub = as.numeric(fit$ci.ub),
+    pval = as.numeric(fit$pval),
+    se = as.numeric(fit$se),
+    k = k,
+    shared_control = shared
   )
   
   if (isTRUE(simplify)) {
@@ -167,18 +376,23 @@ calc_metafor <- function(
     result <- dplyr::bind_cols(
       data.frame(effect_df, row.names = NULL),
       data.frame(
-        summary_df[rep(1L, nrow(effect_df)), , drop = FALSE], 
+        summary_df[rep(1L, k), , drop = FALSE],
         row.names = NULL
       )
     )
+  }
+  
+  if (shared) {
+    attr(result, "V") <- V
   }
   
   if (!quiet) {
     message("estimate > 0: group 1; estimate < 0: group 2")
   }
   
-  result
+  return(result)
 }
+
 
 #### calc_metafor_profile 20261103 ####
 
