@@ -480,3 +480,227 @@ plot_circlepack <- function(
   
   return(p)
 }
+
+#### plot_sankey 20261221 ####
+
+# 绘制桑基图，展示不同分类变量之间的组成及对应关系
+# 支持原始数据和已经汇总的频数或丰度数据
+#
+# data       : 输入数据框
+# vars       : 分类变量名称，按照展示顺序排列
+# value      : 数值列名称，NULL 时按照记录数统计
+# top_n      : 各变量保留的类别数量，支持单个数值或命名向量
+# label      : 节点标签，支持 name、count、percent
+# na_label   : 缺失值标签，不参与低频类别合并
+# other      : 低频类别合并后的标签
+# colors     : 自定义颜色，命名颜色向量
+# space      : 节点之间的间隔
+# width      : 节点宽度
+# text_size  : 标签字体大小
+# flow_fill  : 流带颜色
+# flow_alpha : 流带透明度
+# smooth     : 流带平滑程度
+
+#' @title Plot a Sankey Diagram
+#' @description Visualize the composition and relationships among
+#'   multiple categorical variables using a Sankey diagram.
+#'   Both individual observations and summarized data are supported.
+#' @param data A data frame.
+#' @param vars Character vector of categorical variables in display order.
+#' @param value Optional column name containing numeric weights.
+#'   If NULL, each observation is assigned a weight of 1.
+#' @param top_n Number of major categories retained for each variable.
+#'   A single number or a named numeric vector.
+#' @param label Node labels: "name", "count", or "percent".
+#' @param na_label Label for missing values.
+#' @param other Label for low-frequency categories.
+#' @param colors Named vector of node colors.
+#' @param space Spacing between nodes.
+#' @param width Node width.
+#' @param text_size Node label size.
+#' @param flow_fill Flow color.
+#' @param flow_alpha Flow transparency.
+#' @param smooth Flow smoothness.
+#' @return A ggplot object.
+#' @export
+
+plot_sankey <- function(
+  data, vars, value = NULL, top_n = NULL, label = "name",
+  na_label = "Unknown", other = "Other", colors = NULL,
+  space = NULL, width = 0.08, text_size = 2.5,
+  flow_fill = "grey75", flow_alpha = 0.5, smooth = 8
+) {
+  label <- match.arg(label, c("name", "count", "percent"))
+  
+  # 1. Prepare data
+  df <- data |>
+    dplyr::ungroup() |>
+    dplyr::select(dplyr::all_of(vars)) |>
+    dplyr::mutate(
+      dplyr::across(
+        dplyr::everything(),
+        \(x) tidyr::replace_na(
+          dplyr::na_if(trimws(as.character(x)), ""), na_label
+        )
+      )
+    )
+  
+  df$.weight <- if (is.null(value)) {
+    rep(1, nrow(df))
+  } else {
+    data[[value]]
+  }
+  
+  df <- df |>
+    dplyr::filter(is.finite(.weight), .weight > 0)
+  
+  if (nrow(df) == 0L) {
+    stop("No valid observations for plotting.")
+  }
+  
+  # 2. Collapse low-frequency categories
+  if (!is.null(top_n)) {
+    if (is.null(names(top_n))) {
+      stopifnot(length(top_n) == 1L)
+      top_n <- setNames(rep(top_n, length(vars)), vars)
+    }
+    
+    for (i in names(top_n)) {
+      freq <- tapply(df$.weight, df[[i]], sum)
+      
+      keep <- freq |>
+        sort(decreasing = TRUE) |>
+        names() |>
+        setdiff(c(na_label, other)) |>
+        head(top_n[[i]])
+      
+      df[[i]] <- ifelse(
+        df[[i]] %in% c(keep, na_label),
+        df[[i]], other
+      )
+    }
+  }
+  
+  # 3. Summarize data
+  df <- df |>
+    dplyr::group_by(dplyr::across(dplyr::all_of(vars))) |>
+    dplyr::summarise(
+      .weight = sum(.weight),
+      .groups = "drop"
+    )
+  
+  total <- sum(df$.weight)
+  
+  # 4. Prepare Sankey data
+  # 添加变量名称前缀，区分不同层级中的同名节点
+  plot_df <- df |>
+    dplyr::mutate(
+      dplyr::across(
+        dplyr::all_of(vars),
+        \(x) paste0(dplyr::cur_column(), "__", x)
+      )
+    ) |>
+    ggsankey::make_long(dplyr::all_of(vars), value = .weight) |>
+    dplyr::group_by(x, node) |>
+    dplyr::mutate(
+      n = sum(.data$value),
+      proportion = n / total,
+      category = substring(node, nchar(as.character(x)) + 3L)
+    ) |>
+    dplyr::ungroup()
+  
+  # 5. Order nodes by frequency
+  # 各层级按照频数降序排列，Other 和 Unknown 置于末尾
+  node_order <- plot_df |>
+    dplyr::distinct(x, node, category, n) |>
+    dplyr::mutate(
+      type = dplyr::case_when(
+        category == na_label ~ 3,
+        category == other ~ 2,
+        TRUE ~ 1
+      )
+    ) |>
+    dplyr::arrange(x, type, dplyr::desc(n)) |>
+    dplyr::pull(node)
+  
+  # 6. Prepare node labels
+  plot_df <- plot_df |>
+    dplyr::mutate(
+      node = factor(node, levels = rev(node_order)),
+      next_node = factor(next_node, levels = rev(node_order)),
+      label_text = switch(
+        label,
+        name = category,
+        count = paste0(
+          category, " (", scales::comma(n), ")"
+        ),
+        percent = paste0(
+          category, " (",
+          scales::percent(proportion, accuracy = 0.1), ")"
+        )
+      )
+    )
+  
+  # 7. Prepare colors
+  categories <- unique(plot_df$category)
+  
+  node_colors <- setNames(
+    grDevices::hcl.colors(length(categories), "Dynamic"),
+    categories
+  )
+  
+  node_colors[na_label] <- "#D9D9D9"
+  node_colors[other] <- "#969696"
+  
+  if (!is.null(colors)) {
+    node_colors[names(colors)] <- colors
+  }
+  
+  # 8. Plot Sankey diagram
+  p <- ggplot2::ggplot(
+    plot_df,
+    ggplot2::aes(
+      x = x, next_x = next_x,
+      node = node, next_node = next_node,
+      value = .data$value,
+      fill = category, label = label_text
+    )
+  ) +
+    ggsankey::geom_sankey(
+      node.color = "black", width = width,
+      flow.fill = flow_fill, flow.alpha = flow_alpha,
+      lwd = 0.2, space = space, smooth = smooth,
+      show.legend = FALSE
+    ) +
+    ggsankey::geom_sankey_text(
+      size = text_size, color = "black",
+      width = width, space = space, hjust = -0.08
+    ) +
+    ggplot2::scale_fill_manual(values = node_colors) +
+    ggplot2::scale_x_discrete(
+      labels = stringr::str_to_sentence(
+        stringr::str_replace_all(vars, "_", " ")
+      ),
+      expand = ggplot2::expansion(add = c(0.1, 1))
+    ) +
+    ggplot2::labs(x = NULL, y = NULL) +
+    ggsankey::theme_sankey(base_size = 10) +
+    ggplot2::theme(
+      axis.text.x = ggplot2::element_text(
+        color = "black", size = 10, face = "bold"
+      ),
+      legend.position = "none",
+      plot.margin = ggplot2::margin(5, 10, 5, 5)
+    )
+  
+  return(p)
+}
+
+
+#### plot_treemap()	层级矩形树图 ####
+
+
+#### plot_sunburst()	多层旭日图 ####
+
+
+#### plot_stacked_bar()	堆积柱状图 ####
