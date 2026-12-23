@@ -1,4 +1,8 @@
-# Development notes (2026-10-29)
+# mengr 0.0.4
+
+- 同步当前源码的帮助页和导出列表，更新 README 的常用函数、分析示例和安装说明。
+
+## Development notes (2026-10-29)
 
 - `scrna_module_score()`：修正未定义的 `marker_sets` 引用，明确调用
   `Seurat::AddModuleScore()`；重复计算覆盖同名 score 列，避免重复列名。
